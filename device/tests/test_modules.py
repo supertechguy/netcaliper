@@ -96,7 +96,8 @@ async def test_active_module_runs_in_scope_and_is_audited(setup) -> None:  # typ
     assert r.status == "warn"
     async with db.conn.execute("SELECT action, engagement_id FROM audit_log ORDER BY seq") as cur:
         rows = [tuple(row) async for row in cur]
-    assert [a for a, _ in rows] == ["active.start", "active.end"] and rows[0][1] is not None
+    assert [a for a, _ in rows] == ["active.start", "active.end"]
+    assert rows[0][1] is not None and rows[1][1] == rows[0][1]  # both tied to the engagement
     out = RunContext(run_id=run.id, hardware=reg, guard=ScopeGuard(_eng()))
     assert (
         await runner.run_step(out, ModuleStep(module="test.active", config={"hosts": ["8.8.8.8"]}))

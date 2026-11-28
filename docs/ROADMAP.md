@@ -34,6 +34,7 @@
 | 2026-11-28 | OUI vendor database downloaded from the IEEE registries (`netcaliper oui update`, installer best-effort), not bundled |
 | 2026-11-28 | Host discovery is PASSIVE but limited to the attached subnet (≤ /22, 200 pps); SNMP is ACTIVE and needs an engagement |
 | 2026-11-28 | Minimal engagements in Phase 5 (one active, ≤ 30 days, created/ended at the device, audited); the agent runs ACTIVE modules only with core's per-run authorization `{engagement, module, run, nets, expiry}` and the SNMP socket refuses destinations outside `nets` (no signature: the agent socket is already peer-credential restricted to core) |
+| 2026-11-28 | From the first real LAN: ICMP TTL 255 means an embedded stack (plugs, cameras), not network gear; SNMP-answering devices are always listed even if they miss the ARP sweep; when LLDP/CDP is silent between two infrastructure boxes, a MAC learned on a switch port gives an inferred (dashed) topology link |
 | 2026-11-28 | SNMP credentials local only (`secrets.json`, ≤ 8, tried in order); results record only the label that answered |
 
 ## Phases
@@ -45,7 +46,7 @@
 | 2 | Wired AutoTest | link, LLDP/CDP/EDP, DHCP (+rogue), DNS, gateway, IPv6, ping/TCP/HTTP/FTP, VLAN, 802.1X wired, profiles + thresholds, port blink, cable-test probe, results screen; netns integration tests | done (AutoTest + Wired screen on the uConsole/AX88179 against a real LAN; netns tests in CI and on device; EAP-TLS deferred) |
 | 3 | Wi-Fi core | multi-radio scan, IE decoding, channel/interference analysis, connection test (PSK + EAP), roaming, client discovery (monitor), locate | done (uConsole: scan on both radios, PSK/SAE connect + DHCP vs a lab AP, monitor + locate on the MT7610U; hwsim netns test incl. roaming; EAP verified by config tests only) |
 | 4 | Cloud sync v1 | Worker + D1 + migrations + Actions deploy, enroll, sync, config pull, Access JWT check, usage meter + back-off, retention cron, basic dashboard | done (deployed 2026-11-28 to netcaliper.supertechguy.net behind Access; uConsole enrolled and syncing; findings show the SSID/BSSID they refer to) |
-| 5 | Discovery | ARP/ICMP/mDNS/SSDP/NetBIOS/LLDP, SNMP v1/2c/3, OUI DB, classification, topology, problem detection | in progress (all modules, engagements, UI and tests on mock; uConsole verification pending) |
+| 5 | Discovery | ARP/ICMP/mDNS/SSDP/NetBIOS/LLDP, SNMP v1/2c/3, OUI DB, classification, topology, problem detection | done (uConsole on a real /24: ~62 hosts named, vendored and placed on switch ports, LLDP to the gateway, SNMP v2c poll of the core switch under an engagement, inferred FDB link in the topology, synced to the cloud; netns test as root for mDNS/SSDP/NBNS/SNMP v2c+v3 and agent scope refusals. SNMP v3 against a real agent and the problem rules verified on mock/netns only) |
 | 6 | Security | engagements + audit UI, scope guard, nmap + NSE + CVE enrichment, policy engine, rogue detection, wireless posture, segmentation, inventory export | planned |
 | 7 | AirMapper | floor plans, walk-and-click survey (passive/active), heatmaps, survey sync + dashboard viewer | planned |
 | 8 | RF & BLE | BLE discovery/locate, nRF24 2.4 GHz sweep + MouseJack detection, rtl_433 inventory, rtl_power sweeps | planned |
@@ -78,11 +79,11 @@
 ### Discovery
 | Feature | Src | Module | Hardware | Phase | Status |
 |---|---|---|---|---|---|
-| ARP sweep, ICMP, mDNS, SSDP, NetBIOS, reverse DNS, LLDP/CDP neighbors | E/C | `discovery.hosts` | any test iface | 5 | built (mock) |
-| SNMP v1/v2c/v3: sysinfo, ifaces, errors, util, neighbors, FDB, VLANs, router ARP | E/C | `discovery.snmp` | — (engagement) | 5 | built (mock) |
-| Classification + offline OUI DB (updatable) | E/C | `discovery.inventory` | — | 5 | built (mock) |
-| Topology map (LLDP/CDP/SNMP) | E | `discovery.inventory` + Discovery screen | — | 5 | built (mock) |
-| Problem detection (dup IP, errors, discards, util, half duplex, duplex mismatch, port down, default community) | E | `discovery.inventory` | — | 5 | built (mock) |
+| ARP sweep, ICMP, mDNS, SSDP, NetBIOS, reverse DNS, LLDP/CDP neighbors | E/C | `discovery.hosts` | any test iface | 5 | done |
+| SNMP v1/v2c/v3: sysinfo, ifaces, errors, util, neighbors, FDB, VLANs, router ARP | E/C | `discovery.snmp` | — (engagement) | 5 | done (v3 on netns only) |
+| Classification + offline OUI DB (updatable) | E/C | `discovery.inventory` | — | 5 | done |
+| Topology map (LLDP/CDP/SNMP) | E | `discovery.inventory` + Discovery screen | — | 5 | done |
+| Problem detection (dup IP, errors, discards, util, half duplex, duplex mismatch, port down, default community) | E | `discovery.inventory` | — | 5 | done (mock + netns; none present on the test LAN) |
 
 ### Wi-Fi
 | Feature | Src | Module | Hardware | Phase | Status |

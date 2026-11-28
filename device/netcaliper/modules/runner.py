@@ -124,9 +124,12 @@ class ModuleRunner:
         evaluated = [s for t in step.thresholds if (s := t.evaluate(result.metrics)) is not None]
         if evaluated and result.status in ("pass", "warn", "fail"):
             result.status = worst(result.status, *evaluated)
-        if cls.activity is Activity.ACTIVE:
+        if authorization is not None:
             await self.audit.append(
-                "runner", "active.end", {"module": cls.id, "run_id": ctx.run_id, "status": result.status}
+                "runner",
+                "active.end",
+                {"module": cls.id, "run_id": ctx.run_id, "status": result.status},
+                engagement_id=str(authorization["engagement_id"]),
             )
         return await self._finish(ctx, step, cls.version, started, result)
 

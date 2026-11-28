@@ -204,7 +204,7 @@ def parse_mdns(src: str, data: bytes, hosts: dict[str, dict[str, set[str] | str]
     """Fold one mDNS answer into hosts[ip] = {"name": str, "services": set}; return service types seen."""
     try:
         r = dpkt.dns.DNS(data)
-    except (dpkt.UnpackError, struct.error, IndexError):
+    except (dpkt.UnpackError, struct.error, IndexError, ValueError):  # ValueError: non-UTF-8 label
         return []
     types: list[str] = []
     h = hosts.setdefault(src, {"services": set()})
@@ -379,7 +379,7 @@ def parse_nbstat(data: bytes) -> dict[str, str]:
 def parse_ptr(data: bytes) -> tuple[int, str] | None:
     try:
         r = dpkt.dns.DNS(data)
-    except (dpkt.UnpackError, struct.error, IndexError):
+    except (dpkt.UnpackError, struct.error, IndexError, ValueError):
         return None
     for rr in r.an:
         if rr.type == dpkt.dns.DNS_PTR:

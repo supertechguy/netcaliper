@@ -24,7 +24,7 @@
         <td>{{ h.name or "" }}</td>
         <td class="nowrap" title="{{ h.reason }}">{{ icon(h.category) }} {{ h.category }}</td>
         <td>{{ h.vendor[:22] if h.vendor else ("randomized MAC" if h.randomized else "") }}</td>
-        <td>{% if h.port %}{{ h.switch[:16] }} {{ h.port }}{% endif %}</td>
+        <td class="nowrap">{% if h.port %}{{ h.switch[:16] }} {{ h.port }}{% endif %}</td>
         <td class="small">{{ h.services }}</td>
       </tr>
       {% endfor %}

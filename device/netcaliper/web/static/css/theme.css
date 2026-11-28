@@ -150,6 +150,7 @@ table.ifs td { padding: 2px 6px; }
 .topo-box summary { list-style: none; cursor: pointer; }
 svg.topo { width: 100%; height: auto; max-height: 620px; margin-top: 4px; }
 svg.topo .tl { stroke: var(--fg-dim); stroke-width: 2; }
+svg.topo .tl.inferred { stroke-dasharray: 6 5; }
 svg.topo .tp { fill: var(--fg-dim); font: 12px var(--font); }
 svg.topo .tn rect { fill: var(--bg-2); stroke: var(--fg); stroke-width: 1.5; }
 svg.topo .tn.us rect { stroke: var(--info); }

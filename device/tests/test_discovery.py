@@ -27,13 +27,21 @@ from netcaliper.drivers.registry import HardwareRegistry
 from netcaliper.modules.autotest import AutoTest, load_profiles
 from netcaliper.modules.base import RunContext
 from netcaliper.modules.discovery import SnmpConfig
-from netcaliper.modules.inventory import Thresholds, build_inventory, problems, topology
+from netcaliper.modules.inventory import InvHost, Thresholds, build_inventory, classify, problems, topology
 from netcaliper.modules.registry import all_modules
 from netcaliper.modules.runner import ModuleRunner, ModuleStep
 from netcaliper.net import snmp as S
-from netcaliper.net.base import HostScanConfig, SnmpPollConfig
+from netcaliper.net.base import HostScanConfig, HostSeen, SnmpDevice, SnmpPollConfig
 from netcaliper.net.disc_mock import HOSTS, MockSnmp
-from netcaliper.net.hostscan import nb_encode, parse_description, parse_nbstat, parse_ssdp, scan_subnet
+from netcaliper.net.hostscan import (
+    nb_encode,
+    parse_description,
+    parse_mdns,
+    parse_nbstat,
+    parse_ptr,
+    parse_ssdp,
+    scan_subnet,
+)
 from netcaliper.net.mock import MockNet
 from netcaliper.web.app import create_app
 from netcaliper.web.topology import render
@@ -329,6 +337,17 @@ def test_nbstat_parse_keeps_only_computer_and_workgroup() -> None:
     pkt = bytes(12) + nb_encode(b"*") + b"\x00\x21\x00\x01" + bytes(4) + len(rdata).to_bytes(2, "big") + rdata
     assert parse_nbstat(pkt) == {"name": "DESKTOP-SIM", "workgroup": "WORKGROUP"}
     assert parse_nbstat(b"\x00" * 5) == {}
+
+
+def test_dns_parsers_survive_non_utf8_names() -> None:
+    """Seen on a real LAN: an mDNS responder sent a label with a 0xb6 byte; dpkt raised
+    UnicodeDecodeError and took the whole host scan down."""
+    label = b"\x05ab\xb6cd\x05local\x00"
+    header = b"\x00\x00\x84\x00\x00\x00\x00\x01\x00\x00\x00\x00"  # response, 1 answer
+    pkt = header + label + b"\x00\x01\x00\x01" + bytes(4) + b"\x00\x04" + bytes([192, 0, 2, 9])
+    hosts: dict[str, Any] = {}
+    assert parse_mdns("192.0.2.9", pkt, hosts) == []
+    assert parse_ptr(pkt) is None
 
 
 def test_ssdp_and_description_parsing() -> None:
@@ -667,3 +686,45 @@ async def test_hosts_behind_an_unpolled_switch_are_not_attached_to_the_uplink() 
     assert ap.remote_port == "uplink"  # a 6-character port name is not a MAC address
     svg = str(render(topology(devs, neighbors, list(inv.values()), "gi1/0/7")))
     assert "core-sw1" in svg and "6 hosts" in svg
+
+
+def test_classify_ttl255_is_embedded_not_infrastructure() -> None:
+    """Seen on a real LAN: smart plugs and cameras answer ICMP with TTL 255; they are not network gear."""
+
+    def cat(vendor: str, ttl: int | None = 255) -> str:
+        return classify(HostSeen(ip="192.0.2.30", ttl=ttl), vendor, None, [], False)[0]
+
+    assert cat("Example Plug Co") == "iot"
+    assert cat("Wyze Labs Inc") == "camera"
+    assert cat("Ring LLC") == "camera"
+    assert cat("Ubiquiti Inc", ttl=64) == "network"
+    assert cat("", ttl=None) == "unknown"
+
+
+def test_snmp_device_listed_even_if_it_missed_the_arp_sweep() -> None:
+    """Seen on a real LAN: the core switch skipped one ARP sweep but answered SNMP; it must stay listed."""
+
+    dev = SnmpDevice(target="192.0.2.50", ok=True, sys_name="sim-sw", services=2)
+    inv = {h.ip: h for h in build_inventory([], {}, [dev], [], None)}
+    assert inv["192.0.2.50"].category == "switch" and inv["192.0.2.50"].snmp
+    assert build_inventory([], {}, [SnmpDevice(target="192.0.2.51", ok=False)], [], None) == []
+
+
+def test_topology_infers_link_from_fdb_when_lldp_is_silent() -> None:
+    """Seen on a real LAN: the polled switch's LLDP table lacked the router, leaving it an island,
+    although its FDB had the router's MAC on one port."""
+
+    sw = SnmpDevice(target="192.0.2.50", ok=True, sys_name="sim-core", services=2)
+    inv = [
+        InvHost(ip="192.0.2.1", mac="02:00:00:00:00:01", category="router", switch="sim-core", port="p16"),
+        InvHost(ip="192.0.2.50", category="switch"),
+        InvHost(ip="192.0.2.60", name="cam", category="camera", switch="sim-core", port="p3"),
+    ]
+    inv[0] = inv[0].model_copy(update={"name": "sim-gw"})
+    gw = SnmpDevice(target="192.0.2.1", ok=True, sys_name="sim-gw", services=4)
+    topo = topology([sw, gw], [], inv, None)
+    fdb = [ln for ln in topo["links"] if ln["proto"] == "fdb"]
+    assert fdb == [{"a": "sim-core", "a_port": "p16", "b": "sim-gw", "b_port": "", "proto": "fdb"}]
+    assert topo["ports"] == {"sim-core": {"p3": ["192.0.2.60"]}}  # the router isn't counted as a host
+    assert 'class="tl inferred"' in render(topo)
+    assert {n["id"]: n["kind"] for n in topo["nodes"]}["sim-gw"] == "router"

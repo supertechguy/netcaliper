@@ -71,7 +71,8 @@ def render(topo: dict[str, Any]) -> Markup:
         else:
             ap, bp = link.get("a_port", ""), link.get("b_port", "")
         y1b, y2t = y1 + BOX_H, y2
-        out.append(f'<line class="tl" x1="{x1:.1f}" y1="{y1b:.1f}" x2="{x2:.1f}" y2="{y2t:.1f}"/>')
+        cls = "tl inferred" if link.get("proto") == "fdb" else "tl"
+        out.append(f'<line class="{cls}" x1="{x1:.1f}" y1="{y1b:.1f}" x2="{x2:.1f}" y2="{y2t:.1f}"/>')
         # port labels sit on their own line (links fanning out of one switch don't overlap)
         for port, f in ((ap, 0.25), (bp, 0.8)):
             if port:

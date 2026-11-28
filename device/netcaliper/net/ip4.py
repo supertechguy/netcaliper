@@ -51,7 +51,7 @@ async def dns_query(server: str, name: str, rtype: str = "A", timeout_s: float =
                 break
             try:
                 r = dpkt.dns.DNS(data)
-            except (dpkt.UnpackError, struct.error):
+            except (dpkt.UnpackError, struct.error, ValueError):  # ValueError: non-UTF-8 name
                 continue
             if r.id != qid:
                 continue

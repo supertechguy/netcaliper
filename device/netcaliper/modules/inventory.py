@@ -108,9 +108,10 @@ _SSDP = [
 _VENDOR = [
     (r"brother|canon|epson|lexmark|xerox|kyocera|ricoh|konica|sharp corp|zebra", "printer"),
     (r"polycom|yealink|grandstream|snom|mitel|avaya|cisco spa|poly\b", "phone"),
-    (r"hikvision|dahua|axis comm|amcrest|reolink|hanwha|vivotek|uniview", "camera"),
+    (r"hikvision|dahua|axis comm|amcrest|reolink|hanwha|vivotek|uniview|wyze|ring llc|arlo", "camera"),
     (r"espressif|tuya|shelly|itead|sonoff|lifx|philips lighting|signify|ecobee|nest labs", "iot"),
     (r"synology|qnap|western digital|buffalo|asustor|drobo", "nas"),
+    (r"ubiquiti|mikrotik|routerboard|ruckus|aruba|meraki|cambium|juniper", "network"),
     (r"roku|sonos|lg electronics|samsung electronics|vizio|amazon technologies|google", "media"),
 ]
 
@@ -119,7 +120,7 @@ def os_hint(ttl: int | None) -> str:
     if ttl is None:
         return ""
     if ttl > 128:
-        return "network OS"
+        return "embedded / network OS"
     if ttl > 64:
         return "Windows"
     return "Linux/macOS/iOS/Android"
@@ -175,8 +176,8 @@ def classify(
         return "computer", f"mDNS {_short_svc(comp[0])}"
     if h.nbns:
         return "computer", "NetBIOS name"
-    if h.ttl is not None and h.ttl > 128:
-        return "network", "ICMP TTL 255 (network OS)"
+    if h.ttl is not None and h.ttl > 128:  # lwIP/RTOS stacks (plugs, cameras) far outnumber bare gear
+        return "iot", "ICMP TTL 255 (embedded stack)"
     if h.ttl is not None and 64 < h.ttl <= 128:
         return "computer", "ICMP TTL 128 (Windows)"
     return "unknown", ""
@@ -222,6 +223,11 @@ def build_inventory(
 ) -> list[InvHost]:
     by_ip: dict[str, HostSeen] = {h.ip: h for h in hosts}
     subnet = ipaddress.IPv4Network(f"{lease.ip}/{lease.prefixlen}", strict=False) if lease else None
+    # a device that answered SNMP exists even if it missed the ARP sweep (seen: a switch that
+    # rate-limits ARP); added first so router ARP tables below can still fill in its MAC
+    for d in devs:
+        if d.ok and d.target not in by_ip:
+            by_ip[d.target] = HostSeen(ip=d.target, sources=["snmp"])
     # hosts only a router knows about (other VLANs/subnets): listed, never probed
     for d in devs:
         for a in d.arp:
@@ -326,10 +332,23 @@ def topology(
     for ln in neighbors[:1]:  # the switch we're plugged into (LLDP first)
         sw = node(ln.system_name or ln.chassis_id or ln.src_mac, (ln.mgmt_addresses or [""])[0], "switch")
         link(us, "", sw, ln.port_id or our_port or "", ln.protocol)
+    for nd in nodes.values():  # inventory knows better than LLDP caps (a gateway advertising "bridge")
+        cat = cat_by_ip.get(nd["ip"], "")
+        if nd["kind"] != "us" and cat in INFRA:
+            nd["kind"] = cat
+    # No LLDP/CDP between two infrastructure boxes, but one's MAC is learned on the other's port:
+    # an inferred link (drawn dashed). Seen: a switch whose LLDP table omits the router uplink.
+    node_by_ip = {n["ip"]: k for k, n in nodes.items() if n["ip"]}
+    linked = {frozenset((ln["a"], ln["b"])) for ln in links.values()}
+    for h in inv:
+        nid = node_by_ip.get(h.ip)
+        if nid and h.switch in nodes and h.switch != nid and frozenset((h.switch, nid)) not in linked:
+            link(h.switch, h.port, nid, "", "fdb")
+            linked.add(frozenset((h.switch, nid)))
     ports: dict[str, dict[str, list[str]]] = {}
     infra = set(nodes)
     for h in inv:
-        if h.switch and h.port and (h.name or h.ip) not in infra and h.ip not in name_by_ip:
+        if h.switch and h.port and (h.name or h.ip) not in infra and h.ip not in node_by_ip:
             ports.setdefault(h.switch, {}).setdefault(h.port, []).append(h.ip)
     return {"nodes": list(nodes.values()), "links": list(links.values()), "ports": ports}
 
