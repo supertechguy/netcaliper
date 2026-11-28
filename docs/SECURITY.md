@@ -54,6 +54,23 @@ The box is plugged into untrusted networks.
   descriptions are fetched only from the responding host's own address, capped at 64 KiB and parsed
   without an XML parser; hosts learned from a router's ARP table are never probed. SNMP is read-only
   (no SET is implemented).
+- Port scans (Phase 6): nmap runs in the agent from a validated config only — no free-form
+  arguments; targets are IP/CIDR/`a.b.c.d-e` (≤ 1024 addresses), `-T3 --max-rate 300 --max-retries 2`
+  and a host timeout. NSE scripts come from an explicit allowlist checked against nmap's `script.db`
+  (no `brute`, `dos`, `exploit`, `intrusive`, `fuzzer`, `malware`, `external`). `ftp-anon` is the one
+  script that logs in (anonymous FTP, one attempt); nothing ever guesses credentials. Out-of-scope
+  targets are refused by the runner and again by the agent (tested over real sockets).
+- Raw nmap XML stays on the device (`artifacts/<run>/nmap.xml.gz`, size-capped, fixed names); results,
+  findings and the cloud only see parsed metadata.
+- CVE lookup sends **only CPE strings** (vendor:product:version) to NIST NVD over the management
+  network — never addresses, names or anything else about the network. It can be switched off in
+  Settings → Security; the optional NVD API key is write-only in the UI and lives in `secrets.json`.
+  The CISA KEV catalog is a plain download.
+- Segmentation probes are ACTIVE (every probe target must be in the engagement). Each source gets
+  /32 routes to the probe targets only, and probes are TCP connects or single ICMP echoes from sockets
+  bound to the source interface; nothing is sent beyond connect/close.
+- The "Trust current" baseline and the segmentation matrix are local files; writing or clearing the
+  baseline is audit-logged.
 - SNMP credentials (communities, v3 passwords) live in the local `secrets.json` like the 802.1X ones;
   they are never rendered back, logged, synced or stored in results (results record the label of the
   credential that answered). Cloud profiles carrying credential fields are rejected.
@@ -91,7 +108,8 @@ The box is plugged into untrusted networks.
   comes from the token, so a device can't write as another one.
 - What syncs: runs, results (incl. client MACs and SSIDs in Wi-Fi details), findings, audit log.
   What never syncs: raw artifacts (pcaps, raw scan output), credentials, certificates, the device token.
-  Cloud profiles containing credential fields are refused.
+  Cloud profiles and cloud policies containing credential-like fields are refused; devices
+  re-validate every pulled policy rule and list the ones they skip.
 
 ## Reporting
 Report vulnerabilities privately via GitHub security advisories on this repository.

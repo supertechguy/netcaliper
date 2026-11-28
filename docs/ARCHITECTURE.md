@@ -225,8 +225,10 @@ scan → channels → connect → DHCP → DNS → gateway → targets → roam 
 | Channel analysis | pure function over the merged scan: virtual BSSIDs grouped into radios (same freq, MACs differing in the first octet or last nibble), neighbours below −82 dBm ignored; per BSS: *co-channel* (contends on the primary), *adjacent* (2.4 GHz partial overlap), *overlap* (5/6 GHz secondary-channel overlap) | recommends the quietest of 1/6/11 and the quietest 80 MHz 5 GHz block (DFS flagged); flags 2.4 GHz radios off 1/6/11 |
 | Wi-Fi connect / roam | `wpa_supplicant -Dnl80211` per test with an event-attached control socket (own client, `net/wpa.py`) | timings from the events themselves: scan → auth → assoc → EAP → 4-way → connected; reasons (WRONG_KEY, NETWORK_NOT_FOUND, ASSOC/AUTH_REJECT, EAP_FAILURE). PSK, SAE, PSK+SAE, OWE, open, EAP-PEAP/TTLS/TLS. SSID written hex-encoded; other values that could break out of the config are rejected. Roam = `ROAM <bssid>` to every other AP of the SSID (and back) while pinging the gateway every 20 ms: roam time + longest outage + lost probes. The network is left at the end of every Wi-Fi run (`wifi.end`) |
 | Monitor / locate | monitor mode on the `monitor` radio, AF_PACKET + own radiotap/802.11 header parser (`net/dot11.py`), channel hopping | client↔AP mapping from data-frame DS bits, probe requests, deauth/disassoc counting (flood finding). **Headers only**: data payloads are never read or kept. Locate samples one transmitter's dBm on one channel (`wifi.sample`, ~10 samples/s) |
-| nmap | subprocess `nmap --privileged -oX -` (works with ambient caps), XML parsed | stream progress via `--stats-every` |
-| Vuln lookup | **decoupled**: scan in netns → CPEs → enrichment in core (see §8) | `vulners` NSE needs internet from the *test* network |
+| nmap | subprocess `nmap --privileged -oX - -n -T3 --max-rate 300 --max-retries 2 --host-timeout` from a validated config (`net/nmap.py`): presets ping/quick/standard/deep, targets IP/CIDR/a.b.c.d-e only (≤ 1024 addresses), ports validated, NSE only from an explicit allowlist (§8). XML parsed with ElementTree into hosts/ports/CPEs/script facts | no free-form arguments. Raw XML is gzipped into a **local** artifact (`artifacts/<run>/nmap.xml.gz`); results carry parsed metadata only. TLS versions per TLS port come from our own probe (`net/tlsprobe.py`, 4 handshakes), not the intrusive `ssl-enum-ciphers` |
+| Vuln lookup | **decoupled**: scan in netns → CPEs → enrichment in core over mgmt (`core/cve.py`): NIST NVD API 2.0 `virtualMatchString` per versioned CPE, SQLite cache 7 days, paced 6.5 s (0.7 s with an API key); CISA KEV catalog daily into `data_dir/kev.json` | NVD unreachable → "not checked", never "no CVEs". `vulners` NSE rejected (needs internet from the *test* network) |
+| Policy / rogue / posture | pure evaluation in core (`core/policy.py`, `modules/policy.py`) over the run's session (hosts, services, CVEs, BSSes, SSIDs, segments) | rules are data (fixed operators, no code); format in `docs/POLICIES.md` |
+| Segmentation | per source (native lease, VLAN sub-interface + DHCP, or the saved Wi-Fi network): own address + /32 routes to the probe targets only via the source's router (`net/reach.py`); TCP connect / ICMP echo from sockets bound with `SO_BINDTODEVICE` | a TCP RST counts as *not reachable*; one source failing doesn't stop the others |
 | SNMP | **own client** (`net/snmp.py`: BER, GET/GETNEXT/GETBULK, v1/v2c, v3 USM with HMAC-MD5/SHA-1/SHA-256 auth and AES-128-CFB privacy via `cryptography`); MIB reads in `net/snmpmib.py` | pysnmp 7 needs Python ≥ 3.11.5 (Bookworm has 3.11.2). Read-only by construction (no SET). Two counter polls `rate_interval_s` apart give utilisation and error/discard rates; per-table row caps; credentials tried in order |
 | Host discovery | own ARP sweep (raw socket, duplicate-IP detection), ICMP TTL, mDNS DNS-SD browse, SSDP M-SEARCH + description (≤ 64 KiB, only from the responder's own IP), NetBIOS node status, reverse PTR via the DHCP DNS servers (`net/hostscan.py`) | attached subnet only, capped at /22 and 200 pps; hosts only a router's ARP table knows are listed "via router" and never probed |
 | Inventory | pure post-processing (`modules/inventory.py`): OUI vendor (`core/oui.py`, IEEE CSVs → `oui.sqlite`, downloaded by `netcaliper oui update`), classification with a reason, attachment = edge port with fewest learned MACs (never a port facing another switch), topology from LLDP/CDP + SNMP neighbour tables, problems → findings | the Discovery screen renders the topology as server-side SVG; all network-supplied text is escaped |
@@ -307,7 +309,7 @@ Revisit if we ever move to Workers Paid.
 ### 7.3 Data model (D1)
 **Implemented in v1** (`cloud/migrations/0001_init.sql`): `sites`, `devices`, `enroll_codes`,
 `device_tokens`, `test_runs`, `test_results`, `findings`, `audit_log`, `profiles`, `usage_meter`,
-`settings`. Result `body` is stored as JSON text, not a gzip blob: compressing in the Worker would
+`settings`; `0002_policies.sql` adds `policies` (Phase 6: rule/baseline documents, pushed via config pull). Result `body` is stored as JSON text, not a gzip blob: compressing in the Worker would
 spend the 10 ms CPU budget, and the retention cron keeps the table small instead. The rest of the
 list below arrives with the phases that produce the data.
 
@@ -395,15 +397,44 @@ verification, plain HTTP only to loopback for `wrangler dev`, size + time limits
   The runner enforces it (module can't skip it). Uncovered network → confirmation screen; the
   decision is audit-logged.
 - **Audit log:** append-only, hash-chained (`prev_hash`) for tamper evidence; syncs with priority.
-- **Vulnerability assessment:** nmap `-sV` + selected NSE `vuln` scripts in the netns. CPE → CVE
-  enrichment happens in core over mgmt: (a) vulners API — opt-in, since it discloses
-  CPEs to a third party; (b) offline: an updatable local CVE/CPE index (vulscan-style CSVs) pulled
-  over mgmt. **Greenbone/OpenVAS on the device: rejected** (gvmd + ospd-openvas + redis + PostgreSQL + multi-GB
-  feeds; it needs more RAM than a CM4 and takes far too long to sync feeds and start).
-  Optional later: import a GVM XML report produced elsewhere.
-- **Policy engine:** declarative rules (YAML/JSON, editable in dashboard) evaluated over entities →
-  findings `{severity, rule_id, entity, evidence}`.
-- **Rogue detection, wireless posture, segmentation matrix, inventory export (CSV/JSON).**
+- **Port/service scans (`security.nmap`, ACTIVE, test netns):** presets `ping` (`-sn`), `quick`
+  (top 100 TCP), `standard` (top 1000 + `-sV --version-intensity 5` + TLS versions), `deep`
+  (+ `-O --osscan-limit` + safe NSE). The Security screen checks the targets against the engagement
+  first and offers a pre-filled engagement form when they aren't covered; the runner and the agent
+  enforce it regardless.
+- **NSE allowlist** (a test checks it against nmap's `script.db`: every script `safe` or `version`, none
+  `brute`/`dos`/`exploit`/`intrusive`/`fuzzer`/`malware`/`external`; `auth` only for `ftp-anon`):
+  `ssl-cert`, `ssl-heartbleed`, `ssl-poodle`, `ssl-dh-params`, `sslv2`, `ssh2-enum-algos`, `ssh-hostkey`,
+  `http-title`, `http-server-header`, `http-security-headers`, `smb-protocols`, `smb2-security-mode`,
+  `smb-security-mode`, `smb-vuln-ms17-010`, `rdp-enum-encryption`, `ftp-anon`, `sip-methods`, `upnp-info`.
+  `ssl-enum-ciphers` and `sslv2-drown` are excluded (intrusive). `ftp-anon` makes one anonymous login —
+  the only login attempt netcaliper ever makes; no credential is ever guessed.
+- **Vulnerability assessment (`security.vuln`, PASSIVE, core):** versioned CPEs from `-sV` → NIST NVD
+  (only the CPE strings leave the device; on/off and an optional API key in Settings → Security, kept
+  in the local secret store) → CVEs with CVSS; CISA KEV marks known-exploited ones (finding `vuln.kev`).
+  **Greenbone/OpenVAS on the device: rejected** (gvmd + ospd-openvas + redis + PostgreSQL + multi-GB
+  feeds; more RAM than a CM4 has and far too slow to sync and start). Optional later: GVM report import.
+- **Policy engine (`security.policy`):** declarative rules (YAML/JSON) over entities `host`, `service`,
+  `cve`, `bss`, `ssid`, `segment` → findings `{severity, rule_id, evidence}`. Sources, later wins by
+  rule id: built-in `netcaliper/policies/` → cloud (dashboard, `data_dir/cloud-policies`) → device
+  (`data_dir/policies`, e.g. the baseline) → `/etc/netcaliper/policies`. Invalid files/rules are
+  skipped and listed. Format and examples: `docs/POLICIES.md`.
+- **Baseline + rogue detection (`security.rogue`):** a `known:` section (SSIDs → BSSIDs/OUIs + minimum
+  security, DHCP servers, IPv6 routers, switches) merged across policy sources. "Trust current" on the
+  Security screen writes `data_dir/policies/baseline.yaml` from the latest runs (only the SSIDs the
+  user ticks; DHCP = the server that gave our lease; IPv6 = default routers; switches from
+  LLDP/CDP/topology). Checks: unknown AP or weaker security on a known SSID (evil twin), unknown DHCP
+  server, unknown IPv6 default router, unknown switch. No baseline → skipped, never "all clear".
+- **Wireless posture (`security.wifiposture`):** per-SSID grade A–F with reasons (suite, PMF,
+  transition mode, WPS, mixed security across APs).
+- **Segmentation (`security.segmentation`, ACTIVE):** matrix of sources (native / VLAN / saved Wi-Fi)
+  × probes (TCP port or ping) with per-source `allow`/`deny`; edited on the Security screen
+  (`data_dir/segmentation.json`) or given in a profile. Expected deny but reachable = `segmentation.leak`
+  (high); expected allow but unreachable = `segmentation.blocked` (medium). Only the probe targets need
+  to be in the engagement.
+- **Inventory export:** `/export/inventory/<run>.csv|json` merges discovery, nmap, CVE counts and
+  policy hits per host; CSV cells that would start a formula get a leading apostrophe. The dashboard
+  exports any result list as CSV the same way.
 - **Self-protection nftables (inside `ncal-test`):** `input` default drop; allow established/related,
   DHCPv4 client (udp 68), DHCPv6 client (udp 546), ICMP/ICMPv6 essentials (ND, RA, echo-reply);
   reflector/iperf ports only while explicitly enabled (helper action with TTL). `forward` drop,
