@@ -129,6 +129,33 @@ def cmd_db(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_oui(args: argparse.Namespace) -> int:
+    from ..core import oui
+    from ..core.audit import AuditLog
+    from ..core.db import Database
+
+    settings = load_settings()
+    db = oui.OuiDb(settings.oui_path)
+    if args.action == "status":
+        print(f"{db.count()} prefixes in {db.path}" if db.available else f"no database at {db.path}")
+        return 0
+
+    async def go() -> dict[str, int]:
+        counts = await oui.update(settings.oui_path)
+        if settings.db_path.exists():  # record the refresh; skipped before the first install
+            async with Database(settings.db_path) as d:
+                await AuditLog(d).append("cli", "oui.update", counts)
+        return counts
+
+    try:
+        counts = asyncio.run(go())
+    except (OSError, TimeoutError) as e:
+        print(f"oui update failed: {e}", file=sys.stderr)
+        return 1
+    print(f"{counts['total']} prefixes written to {settings.oui_path}")
+    return 0
+
+
 def _daemon_logging() -> None:
     import logging
 
@@ -211,6 +238,10 @@ def main(argv: list[str] | None = None) -> int:
 
     db = sub.add_parser("db", help="apply database migrations")
     db.set_defaults(fn=cmd_db)
+
+    ou = sub.add_parser("oui", help="download / show the IEEE MAC vendor database")
+    ou.add_argument("action", choices=["update", "status"])
+    ou.set_defaults(fn=cmd_oui)
 
     h = sub.add_parser("helper", help="run the privileged helper daemon (root; systemd)")
     h.add_argument("--service-user", default="netcaliper")

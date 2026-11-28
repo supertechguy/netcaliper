@@ -1,0 +1,30 @@
+<h3>{{ icon(h.category) }} {{ h.name or h.ip }}</h3>
+<table class="kv small">
+  <tr><th>IP</th><td>{{ h.ip }}{% if h.via_router %} <span class="dim">(from a router's ARP table — not probed)</span>{% endif %}</td></tr>
+  {% if h.mac %}<tr><th>MAC</th><td>{{ h.mac }}{% if h.randomized %} <span class="dim">locally administered (randomized)</span>{% endif %}</td></tr>{% endif %}
+  {% if h.vendor %}<tr><th>Vendor</th><td>{{ h.vendor }}</td></tr>{% endif %}
+  <tr><th>Type</th><td>{{ h.category }}{% if h.reason %} <span class="dim">— {{ h.reason }}</span>{% endif %}</td></tr>
+  {% if h.model %}<tr><th>Model</th><td>{{ h.model }}</td></tr>{% endif %}
+  {% if h.os_hint %}<tr><th>OS hint</th><td>{{ h.os_hint }} <span class="dim">(TTL {{ h.ttl }})</span></td></tr>{% endif %}
+  {% if h.port %}<tr><th>Attached</th><td>{{ h.switch }} {{ h.port }}{% if h.vlan %} · VLAN {{ h.vlan }}{% endif %}</td></tr>{% endif %}
+  {% if h.services %}<tr><th>Services</th><td>{{ h.services }}</td></tr>{% endif %}
+  {% if h.rtt_ms is not none %}<tr><th>RTT</th><td>{{ h.rtt_ms }} ms</td></tr>{% endif %}
+  <tr><th>Seen by</th><td class="dim">{{ h.sources }}</td></tr>
+</table>
+{% if probs %}<ul class="list small">{% for p in probs %}<li class="sev-{{ p.severity }}">{{ p.title }} <span class="dim">— {{ p.subject }}</span></li>{% endfor %}</ul>{% endif %}
+{% if dev %}
+<h3>SNMP <span class="dim small">{{ dev.version }} · {{ dev.credential }}{% if dev.uptime_s %} · up {{ (dev.uptime_s // 86400) }} d{% endif %}</span></h3>
+<p class="small dim">{{ dev.sys_descr[:160] }}{% if dev.sys_location %} · {{ dev.sys_location }}{% endif %}</p>
+{% if dev.interfaces %}
+<table class="grid small ifs">
+  <thead><tr><th>Port</th><th>Speed</th><th>State</th><th>In/Out %</th><th>Err/min</th><th>MACs</th><th>Alias</th></tr></thead>
+  {% for i in dev.interfaces[:64] %}
+  <tr class="{% if i.oper_up == false %}dim{% endif %}"><td>{{ i.name }}</td><td>{{ (i.speed_mbps | int) if i.speed_mbps else "" }}</td>
+    <td>{% if i.oper_up %}up{% if i.duplex == "half" %} <span class="warn">half</span>{% endif %}{% elif i.admin_up == false %}disabled{% else %}down{% endif %}</td>
+    <td>{% if i.in_util_pct is not none %}{{ i.in_util_pct }}/{{ i.out_util_pct }}{% endif %}</td>
+    <td>{% if i.errors_per_min %}<span class="warn">{{ i.errors_per_min }}</span>{% endif %}</td><td>{{ i.fdb_macs or "" }}</td><td>{{ i.alias[:24] }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% if dev.neighbors %}<p class="small">Neighbours: {% for n in dev.neighbors %}{{ n.local_if }} → {{ n.remote_name or n.remote_chassis }} {{ n.remote_port }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+{% endif %}

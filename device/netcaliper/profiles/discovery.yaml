@@ -1,0 +1,17 @@
+# Built-in Discovery profile. Copy to /etc/netcaliper/profiles/<id>.yaml to customise.
+# discovery.hosts stays on the directly attached subnet. discovery.snmp is ACTIVE: it runs only
+# inside an active engagement covering its targets (Settings → Engagement) and with SNMP
+# credentials stored on this device (Settings → SNMP); otherwise it is skipped.
+id: discovery
+name: Discovery
+description: Hosts on the attached subnet, names and services, LLDP/CDP, SNMP (engagement), inventory and problems.
+steps:
+  - module: wired.link
+  - module: wired.dhcp
+  - module: discovery.hosts
+    config: {lldp_s: 35}
+  - module: discovery.snmp
+    config: {auto_targets: true, rate_interval_s: 10}
+  - module: discovery.inventory
+    thresholds:
+      - {metric: problems, warn: "> 0"}

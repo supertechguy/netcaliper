@@ -81,6 +81,10 @@ function fmt(v) {
 // columns worth seeing first for known detail lists (the rest follow, up to maxCols)
 const PREFERRED_COLS = {
   bss: ["ssid", "bssid", "band", "channel", "signal_dbm", "security", "pairwise", "pmf", "wps", "wps_locked", "standards"],
+  hosts: ["ip", "name", "category", "vendor", "mac", "switch", "port", "services"],
+  devices: ["target", "sys_name", "version", "credential", "sys_descr", "uptime_s", "default_community"],
+  interfaces: ["name", "oper_up", "speed_mbps", "duplex", "in_util_pct", "out_util_pct", "errors_per_min", "fdb_macs", "alias"],
+  problems: ["severity", "title", "subject", "rule"],
 };
 
 function objTable(rows, maxCols = 10, prefer = []) {

@@ -365,5 +365,13 @@ if curl -fsS -o /dev/null --max-time 2 http://127.0.0.1:8080/api/v1/health; then
 else
 	warn "core did not answer: journalctl -u netcaliper-core"
 fi
+# MAC vendor names for Discovery. Best effort: an offline install still works (vendors show as unknown).
+if [[ ! -s $STATE_DIR/oui.sqlite ]]; then
+	if runuser -u "$SVC_USER" -- "$PREFIX/venv/bin/netcaliper" oui update; then
+		info "MAC vendor database downloaded"
+	else
+		warn "MAC vendor download failed (offline?): run 'sudo -u $SVC_USER netcaliper oui update' later"
+	fi
+fi
 "$PREFIX/venv/bin/netcaliper" doctor --no-color || true
 step "Done"

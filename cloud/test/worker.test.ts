@@ -312,6 +312,8 @@ describe("config pull", () => {
       /credentials/,
     );
     expect(checkProfile({ id: "x", name: "x", steps: [{ module: "wired.dot1x", config: { password: "p" } }] })).toMatch(/credentials/);
+    for (const config of [{ credentials: [] }, { community: "c" }, { auth_password: "a" }, { priv_password: "p" }])
+      expect(checkProfile({ id: "x", name: "x", steps: [{ module: "discovery.snmp", config }] })).toMatch(/credentials/);
     expect(checkProfile({ id: "X Y", name: "x", steps: [{ module: "a.b" }] })).toMatch(/^id/);
     expect(checkProfile({ id: "x", name: "x", steps: [] })).toMatch(/steps/);
     expect(checkProfile({ id: "x", name: "x", steps: [{ module: "wifi.scan" }] })).toBeNull();

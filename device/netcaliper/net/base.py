@@ -15,6 +15,8 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
+from .snmp import Credentials
+
 
 class LinkStatus(BaseModel):
     ifname: str
@@ -166,6 +168,114 @@ class CableResult(BaseModel):
     error: str | None = None
 
 
+# ---------------------------------------------------------------- discovery
+
+
+class HostSeen(BaseModel):
+    """One host on the attached subnet, as discovery saw it (names/services are attacker-controlled text)."""
+
+    ip: str
+    mac: str = ""
+    other_macs: list[str] = Field(default_factory=list)  # more than one MAC answered for this IP
+    rtt_ms: float | None = None
+    ttl: int | None = None  # from an ICMP echo reply (OS hint: 64 Linux/macOS, 128 Windows, 255 network gear)
+    names: dict[str, str] = Field(default_factory=dict)  # source (mdns, nbns, ptr, ssdp, dhcp) -> name
+    services: list[str] = Field(default_factory=list)  # mDNS service types, e.g. "_ipp._tcp"
+    ssdp: dict[str, str] = Field(
+        default_factory=dict
+    )  # server, device_type, manufacturer, model, friendly_name
+    nbns: dict[str, str] = Field(default_factory=dict)  # workgroup, user-less flags (no user names kept)
+    sources: list[str] = Field(default_factory=list)  # arp, icmp, mdns, ssdp, nbns, snmp-arp, snmp-fdb
+    via_router: bool = False  # learned from a router's ARP table over SNMP; never probed
+
+
+class HostScanConfig(BaseModel):
+    max_prefix: int = 22  # refuse to sweep anything larger than this
+    rate_pps: int = 200
+    arp_wait_s: float = 2.0
+    icmp: bool = True
+    mdns_s: float = 3.0
+    ssdp_s: float = 3.0
+    nbns: bool = True
+    ptr: bool = True
+    ssdp_fetch: bool = True  # read each device's UPnP description (≤ 64 KiB, local subnet only)
+
+
+class HostScan(BaseModel):
+    subnet: str
+    hosts: list[HostSeen] = Field(default_factory=list)
+    duplicates: list[dict[str, str]] = Field(default_factory=list)  # {ip, macs}
+    sweep_ms: float = 0.0
+    errors: list[str] = Field(default_factory=list)
+
+
+class SnmpInterface(BaseModel):
+    index: int
+    name: str = ""
+    descr: str = ""
+    alias: str = ""
+    type: int | None = None
+    speed_mbps: float | None = None
+    mac: str = ""
+    admin_up: bool | None = None
+    oper_up: bool | None = None
+    duplex: Literal["full", "half", "unknown"] | None = None
+    pvid: int | None = None
+    in_octets: int | None = None
+    out_octets: int | None = None
+    in_errors: int | None = None
+    out_errors: int | None = None
+    in_discards: int | None = None
+    out_discards: int | None = None
+    in_util_pct: float | None = None  # from two polls
+    out_util_pct: float | None = None
+    errors_per_min: float | None = None  # in + out errors
+    discards_per_min: float | None = None
+    fdb_macs: int = 0  # MAC addresses learned on this port
+
+
+class SnmpNeighbor(BaseModel):
+    protocol: Literal["lldp", "cdp"]
+    local_if: str
+    remote_name: str = ""
+    remote_port: str = ""
+    remote_chassis: str = ""
+    remote_mgmt: str = ""
+    remote_platform: str = ""
+    capabilities: list[str] = Field(default_factory=list)
+
+
+class SnmpDevice(BaseModel):
+    target: str
+    ok: bool
+    error: str | None = None
+    credential: str = ""  # label of the credential that worked (never the secret)
+    version: str = ""
+    default_community: bool = False  # answered to "public"/"private"
+    sys_name: str = ""
+    sys_descr: str = ""
+    sys_object_id: str = ""
+    sys_location: str = ""
+    uptime_s: int | None = None
+    services: int | None = None  # sysServices bit mask (2 = bridge, 4 = router)
+    interfaces: list[SnmpInterface] = Field(default_factory=list)
+    neighbors: list[SnmpNeighbor] = Field(default_factory=list)
+    fdb: list[dict[str, str | int]] = Field(default_factory=list)  # {mac, port, vlan}
+    arp: list[dict[str, str]] = Field(default_factory=list)  # {ip, mac, if}
+    vlans: dict[str, str] = Field(default_factory=dict)  # vid -> name
+    rate_interval_s: float | None = None
+    requests: int = 0
+    truncated: list[str] = Field(default_factory=list)  # tables cut at the row cap
+
+
+class SnmpPollConfig(BaseModel):
+    rate_interval_s: float = 10.0  # second counter poll for utilisation/error rates (0 = skip)
+    timeout_s: float = 1.5
+    retries: int = 1
+    max_rows: int = 2000
+    concurrency: int = 4
+
+
 class TestNet(Protocol):
     """Implemented by RealNet (agent) and MockNet. See module docstring."""
 
@@ -205,3 +315,7 @@ class TestNet(Protocol):
         tls: TlsFiles | None = None,
     ) -> Dot1xResult: ...
     async def cable_test(self, ifname: str) -> CableResult: ...
+    async def discover_hosts(self, ifname: str, lease: Lease, cfg: HostScanConfig) -> HostScan: ...
+    async def snmp_poll(
+        self, ifname: str, targets: list[str], creds: list[Credentials], nets: list[str], cfg: SnmpPollConfig
+    ) -> list[SnmpDevice]: ...

@@ -51,7 +51,8 @@ def test_builtin_and_local_profiles(tmp_path: Path) -> None:
     (tmp_path / "broken.yaml").write_text("id: [\n")
     (tmp_path / "bad.yaml").write_text("name: no id\nsteps: []\n")
     ps = load_profiles(tmp_path)
-    assert set(ps) == {"default", "wifi"} and ps["default"].name == "Mine" and ps["default"].source == "local"
+    assert set(ps) == {"default", "wifi", "discovery"}
+    assert ps["default"].name == "Mine" and ps["default"].source == "local"
     mods = all_modules()
     for builtin in load_profiles().values():
         assert builtin.source == "builtin" and all(s.module in mods for s in builtin.steps)

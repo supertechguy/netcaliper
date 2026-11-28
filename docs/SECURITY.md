@@ -17,7 +17,8 @@
 The box is plugged into untrusted networks.
 - Test interfaces live in the `ncal-test` netns: the UI/API and management uplink are unreachable from them.
 - nftables in `ncal-test`: input default-drop except established/related, DHCP/DHCPv6 client, essential
-  ICMP/ICMPv6; reflector/iperf ports only while explicitly enabled (with TTL). No forwarding.
+  ICMP/ICMPv6, replies from UDP 137/161/1900/5353 and mDNS multicast (discovery answers come from
+  addresses conntrack never saw); reflector/iperf ports only while explicitly enabled (with TTL). No forwarding.
 - Services run as `netcaliper` with only `CAP_NET_RAW`/`CAP_NET_ADMIN`; the kiosk browser runs as a
   separate user with no capabilities.
 - Root is confined to `netcaliper-helper`: allowlisted, schema-validated actions, peer-credential
@@ -40,9 +41,22 @@ The box is plugged into untrusted networks.
 - Test-plane placement: core asks the helper to move test-role links/phys into `ncal-test` by MAC; the
   helper resolves MAC→ifname itself, refuses to move the only default-route interface, and every move
   is written to the hash-chained audit log.
-- Test execution: core hands only PASSIVE `test-ns` modules to the agent (`module.run`); the agent
-  re-validates the module, its config and that the interface exists in its namespace, and refuses
-  ACTIVE modules outright, so it can't be used to bypass the engagement guard in core.
+- Test execution: core hands `test-ns` modules to the agent (`module.run`); the agent re-validates the
+  module, its config and that the interface exists in its namespace. ACTIVE modules additionally need
+  core's per-run authorization (engagement id, module, run id, networks, expiry ≤ module timeout) that
+  covers every target; without it they are refused, so the agent can't be used to bypass the
+  engagement guard in core. The SNMP transport refuses destinations outside the authorized networks.
+- Engagements (Phase 5, minimal): created and ended only through the device UI (kiosk or an
+  authenticated remote session) with an explicit "I am authorized to test these networks"
+  confirmation; one active at a time, at most 30 days, no network broader than /8 (IPv4) or /32
+  (IPv6). Create/end and every ACTIVE start, end and denial go to the hash-chained audit log.
+- Discovery: host discovery stays on the directly attached subnet (≤ /22, rate-limited); SSDP
+  descriptions are fetched only from the responding host's own address, capped at 64 KiB and parsed
+  without an XML parser; hosts learned from a router's ARP table are never probed. SNMP is read-only
+  (no SET is implemented).
+- SNMP credentials (communities, v3 passwords) live in the local `secrets.json` like the 802.1X ones;
+  they are never rendered back, logged, synced or stored in results (results record the label of the
+  credential that answered). Cloud profiles carrying credential fields are rejected.
 - 802.1X credentials are local only: a `0600` file in the data dir (`secrets.json`), deliberately
   outside SQLite so nothing in it can reach the sync outbox. The password is never rendered back,
   logged, or stored in results; wpa_supplicant gets it via a `0600` config in the agent's PrivateTmp

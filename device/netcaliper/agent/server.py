@@ -1,22 +1,28 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Agent RPC surface: identity, namespace snapshot, and execution of test-ns modules.
 
-`module.run` only runs PASSIVE test-ns modules. ACTIVE modules are authorized by the runner in core
-against the engagement; until there is a signed authorization to hand across, the agent refuses
-them so it can never become a path around the scope guard.
+`module.run` runs PASSIVE test-ns modules freely. An ACTIVE module runs only with the authorization
+the runner in core attached after checking the engagement (the socket only accepts core's uid, so
+the authorization needs no signature): it must name this module and run, expire within the module's
+timeout, list the networks, and cover every target in the config. The module's guard is built from
+exactly those networks, and the SNMP transport refuses any destination outside them — the agent can
+never become a path around the scope guard.
 """
 
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import os
 import re
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
-from ..core.engagement import ScopeGuard
+from ..core.engagement import MIN_PREFIX, Engagement, ScopeGuard
+from ..core.ids import utcnow
 from ..core.rpc import Handler, Peer, RpcError, RpcServer
 from ..drivers.registry import HardwareRegistry
 from ..drivers.snapshot import collect_net, collect_real
@@ -24,6 +30,50 @@ from ..net.base import TestNet
 from ..net.wifi_base import TestWifi
 
 _MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+AUTH_KEYS = {"engagement_id", "module", "run_id", "nets", "expires_at"}
+
+
+def check_authorization(
+    raw: Any, module_id: str, run_id: str, timeout_s: float, targets: list[str]
+) -> Engagement:
+    """Validate core's authorization for one ACTIVE module run; return a minimal engagement for its guard."""
+    if not isinstance(raw, dict) or set(raw) != AUTH_KEYS:
+        raise RpcError("forbidden", f"{module_id} is ACTIVE and needs an authorization from core")
+    if raw["module"] != module_id or not run_id or raw["run_id"] != run_id:
+        raise RpcError("forbidden", "authorization is for a different module or run")
+    try:
+        expires = datetime.fromisoformat(str(raw["expires_at"]))
+    except ValueError as e:
+        raise RpcError("forbidden", "authorization: bad expiry") from e
+    now = utcnow()
+    if expires.tzinfo is None or not now < expires <= now + timedelta(seconds=timeout_s + 120):
+        raise RpcError("forbidden", "authorization expired or too long-lived")
+    nets_raw = raw["nets"]
+    if not isinstance(nets_raw, list) or not 1 <= len(nets_raw) <= 64:
+        raise RpcError("forbidden", "authorization: no networks")
+    try:
+        nets = [ipaddress.ip_network(str(n), strict=False) for n in nets_raw]
+    except ValueError as e:
+        raise RpcError("forbidden", "authorization: bad network") from e
+    if any(n.prefixlen < MIN_PREFIX[n.version] for n in nets):
+        raise RpcError("forbidden", "authorization: network too broad")
+    for t in targets:
+        try:
+            tn = ipaddress.ip_network(t, strict=False)
+        except ValueError as e:
+            raise RpcError("forbidden", f"target {t!r} is not an address") from e
+        if not any(tn.version == n.version and tn.subnet_of(n) for n in nets):  # type: ignore[arg-type]
+            raise RpcError("forbidden", f"target {t} is outside the authorization")
+    if not targets:
+        raise RpcError("forbidden", "ACTIVE module without targets")
+    return Engagement(
+        id=str(raw["engagement_id"] or ""),
+        name="authorization",
+        authorized_by="core",
+        authorized_cidrs=[str(n) for n in nets],
+        starts_at=now,
+        expires_at=expires,
+    )
 
 
 def make_handlers(netns: str, sysfs: Path = Path("/sys"), net: TestNet | None = None) -> dict[str, Handler]:
@@ -87,8 +137,6 @@ def make_handlers(netns: str, sysfs: Path = Path("/sys"), net: TestNet | None = 
         cls = modules.get(mid) if isinstance(mid, str) else None
         if cls is None or cls.executor != "test-ns":
             raise RpcError("bad_request", f"not a test-ns module: {mid!r}")
-        if cls.activity is not Activity.PASSIVE:
-            raise RpcError("forbidden", f"{cls.id} is ACTIVE; active modules are not run by the agent")
         ifname = _iface(params.get("ifname"))
         raw_radios = params.get("radios") or {}
         if not isinstance(raw_radios, dict) or len(raw_radios) > 4:
@@ -98,11 +146,18 @@ def make_handlers(netns: str, sysfs: Path = Path("/sys"), net: TestNet | None = 
             cfg = cls.Config.model_validate(params.get("config") or {})
         except ValidationError as e:
             raise RpcError("bad_request", f"invalid config: {e.error_count()} errors") from e
+        run_id = str(params.get("run_id") or "")
+        guard = ScopeGuard(None)  # deny-all
+        if cls.activity is not Activity.PASSIVE:
+            eng = check_authorization(
+                params.get("authorization"), cls.id, run_id, cls.timeout_s, cfg.scope_targets()
+            )
+            guard = ScopeGuard(eng)
         session = params.get("session")
         ctx = RunContext(
-            run_id=str(params.get("run_id") or ""),
+            run_id=run_id,
             hardware=HardwareRegistry(collect_real),  # not refreshed; capability checks happen in core
-            guard=ScopeGuard(None),  # deny-all
+            guard=guard,
             net=test_net,
             ifname=ifname,
             session=dict(session) if isinstance(session, dict) else {},

@@ -1,0 +1,41 @@
+{# Inventory of one discovery run: filters by category, problems, host table, topology. Host text is untrusted: autoescaped. #}
+<div class="disc" id="disc-view">
+  <h2>{{ icon("discovery") }} {{ d.hosts | length }} hosts{% if d.subnet %} <span class="dim small">on {{ d.subnet }}</span>{% endif %}
+    {% if d.at %}<span class="dim small">· {{ d.at.strftime("%H:%M %d %b") }} UTC</span>{% endif %}
+    <a class="small" href="/results/{{ d.run_id }}">{{ icon("details") }} run</a></h2>
+  <div class="cats" role="toolbar" aria-label="filter by category">
+    <button class="btn btn-chip{% if not cat %} on{% endif %}" hx-get="/partials/discovery/view/{{ d.run_id }}" hx-target="#disc-view" hx-select="#disc-view" hx-swap="outerHTML">all {{ d.hosts | length }}</button>
+    {% for c, n in counts %}<button class="btn btn-chip{% if c == cat %} on{% endif %}" hx-get="/partials/discovery/view/{{ d.run_id }}?cat={{ c }}" hx-target="#disc-view" hx-select="#disc-view" hx-swap="outerHTML">{{ icon(c) }} {{ c }} {{ n }}</button>{% endfor %}
+  </div>
+  {% if d.problems %}
+  <h3>Problems</h3>
+  <ul class="list problems" data-list>
+    {% for p in d.problems %}<li tabindex="0" class="sev-{{ p.severity }}"><span class="st st-{{ 'fail' if p.severity in ('high', 'medium') else 'warn' }}">{{ p.severity | upper }}</span> {{ p.title }} <span class="dim">— {{ p.subject }}</span></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if d.snmp_status and d.snmp_status[0] == "skipped" %}<p class="dim small">SNMP: {{ d.snmp_status[1] }}</p>{% endif %}
+  <div class="disc-split">
+    <table class="grid hosts" data-list>
+      <thead><tr><th>IP</th><th>Name</th><th>Type</th><th>Vendor</th><th>Switch port</th><th>Services</th></tr></thead>
+      <tbody>
+      {% for h in hosts %}
+      <tr tabindex="0" class="click{% if h.via_router %} dim{% endif %}" hx-get="/partials/discovery/host/{{ d.run_id }}/{{ h.ip }}" hx-target="#host-detail" hx-trigger="click, keyup[key=='Enter']">
+        <td>{{ h.ip }}</td>
+        <td>{{ h.name or "" }}</td>
+        <td class="nowrap" title="{{ h.reason }}">{{ icon(h.category) }} {{ h.category }}</td>
+        <td>{{ h.vendor[:22] if h.vendor else ("randomized MAC" if h.randomized else "") }}</td>
+        <td>{% if h.port %}{{ h.switch[:16] }} {{ h.port }}{% endif %}</td>
+        <td class="small">{{ h.services }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <aside id="host-detail" class="host-detail" aria-live="polite"><p class="dim small">Select a host for details.</p></aside>
+  </div>
+  {% if topo %}
+  <details class="topo-box" open>
+    <summary><h3>{{ icon("network") }} Topology</h3></summary>
+    {{ topo }}
+  </details>
+  {% endif %}
+</div>

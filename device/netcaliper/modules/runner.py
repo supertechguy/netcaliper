@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
@@ -75,13 +76,19 @@ class ModuleRunner:
             )
 
         if cls.activity is Activity.ACTIVE:
+            cfg.bind_session(ctx.session)
             try:
-                decision = await ctx.guard.authorize(cfg.targets(), module_id=cls.id)
+                decision = await ctx.guard.authorize(cfg.scope_targets(), module_id=cls.id)
             except ScopeError as e:
                 await self.audit.append(
                     "runner",
                     "active.denied",
-                    {"module": cls.id, "run_id": ctx.run_id, "targets": cfg.targets(), "reason": str(e)},
+                    {
+                        "module": cls.id,
+                        "run_id": ctx.run_id,
+                        "targets": cfg.scope_targets(),
+                        "reason": str(e),
+                    },
                 )
                 return await self._finish(
                     ctx,
@@ -96,8 +103,17 @@ class ModuleRunner:
                 {"module": cls.id, "run_id": ctx.run_id, "targets": decision.in_scope},
                 engagement_id=decision.engagement_id,
             )
+            authorization = {
+                "engagement_id": decision.engagement_id,
+                "module": cls.id,
+                "run_id": ctx.run_id,
+                "nets": cfg.scope_targets(),
+                "expires_at": (utcnow() + timedelta(seconds=cls.timeout_s + 30)).isoformat(),
+            }
+        else:
+            authorization = None
         try:
-            result = await self._execute(ctx, cls, cfg)
+            result = await self._execute(ctx, cls, cfg, authorization)
         except TimeoutError:
             result = ModuleResult(status="error", message=f"timed out after {cls.timeout_s:.0f} s")
         except RpcError as e:
@@ -115,21 +131,23 @@ class ModuleRunner:
         return await self._finish(ctx, step, cls.version, started, result)
 
     @staticmethod
-    async def _execute(ctx: RunContext, cls: type[TestModule[Any]], cfg: Any) -> ModuleResult:
-        """test-ns modules run inside the agent (real hardware) or in-process against MockNet."""
+    async def _execute(
+        ctx: RunContext, cls: type[TestModule[Any]], cfg: Any, authorization: dict[str, Any] | None = None
+    ) -> ModuleResult:
+        """test-ns modules run inside the agent (real hardware) or in-process against MockNet.
+        ACTIVE modules carry the runner's authorization; the agent re-checks it and enforces `nets`."""
         if cls.executor == "test-ns" and ctx.agent is not None:
-            raw = await ctx.agent.call(
-                "module.run",
-                {
-                    "module": cls.id,
-                    "config": cfg.model_dump(mode="json"),
-                    "ifname": ctx.ifname,
-                    "radios": ctx.radios,
-                    "run_id": ctx.run_id,
-                    "session": ctx.session,
-                },
-                timeout=cls.timeout_s + 10,
-            )
+            params: dict[str, Any] = {
+                "module": cls.id,
+                "config": cfg.model_dump(mode="json"),
+                "ifname": ctx.ifname,
+                "radios": ctx.radios,
+                "run_id": ctx.run_id,
+                "session": ctx.session,
+            }
+            if authorization is not None:
+                params["authorization"] = authorization
+            raw = await ctx.agent.call("module.run", params, timeout=cls.timeout_s + 10)
             ctx.session.update(raw.get("session") or {})
             return ModuleResult.model_validate(raw["result"])
         return await asyncio.wait_for(cls().run(ctx, cfg), cls.timeout_s)

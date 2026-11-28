@@ -50,6 +50,56 @@
   {% endif %}
   <div id="remote-msg"></div>
 
+  <h2 id="engagement">{{ icon("engagement") }} Engagement</h2>
+  <p class="dim small">ACTIVE tests (SNMP polling of other devices now; nmap later) only run inside an engagement: who authorized
+    the testing, which networks, until when. Everything an active test does is written to the audit log.</p>
+  {% if engagement %}
+  <table class="kv">
+    <tr><th>Name</th><td>{{ engagement.name }}</td></tr>
+    <tr><th>Authorized by</th><td>{{ engagement.authorized_by }}</td></tr>
+    <tr><th>Networks</th><td>{{ engagement.authorized_cidrs | join(", ") }}{% if engagement.excluded_cidrs %} <span class="dim">except {{ engagement.excluded_cidrs | join(", ") }}</span>{% endif %}</td></tr>
+    <tr><th>Modules</th><td>{{ engagement.allowed_modules | join(", ") if engagement.allowed_modules else "any active module" }}</td></tr>
+    <tr><th>Until</th><td>{{ engagement.expires_at.strftime("%Y-%m-%d %H:%M") }} UTC</td></tr>
+  </table>
+  <div class="forms"><button class="btn btn-alt" hx-post="/settings/engagement/end" hx-target="#eng-msg"
+    hx-confirm="End engagement “{{ engagement.name }}”? Active tests stop being allowed.">{{ icon("cancel") }} End engagement</button></div>
+  {% else %}
+  <form class="inline wrap" hx-post="/settings/engagement" hx-target="#eng-msg">
+    <input name="name" placeholder="engagement name" size="16" maxlength="80" autocomplete="off" required>
+    <input name="authorized_by" placeholder="authorized by (person / ticket)" size="22" maxlength="80" autocomplete="off" required>
+    <input name="cidrs" placeholder="networks, e.g. 192.168.1.0/24" value="{{ suggest_cidr }}" size="22" autocomplete="off" spellcheck="false" required>
+    <input name="excluded" placeholder="except (optional)" size="14" autocomplete="off" spellcheck="false">
+    <label>hours <input name="hours" type="number" min="0.25" max="720" step="0.25" value="8" size="4"></label>
+    <label><input type="checkbox" name="snmp_only" value="1" checked> SNMP only</label>
+    <label><input type="checkbox" name="confirm" value="yes" required> I am authorized to test these networks</label>
+    <button class="btn">{{ icon("engagement") }} Start engagement</button>
+  </form>
+  {% endif %}
+  <div id="eng-msg"></div>
+  {% if engagements %}<p class="dim small">Recent: {% for e in engagements %}{{ e.name }} ({{ e.starts_at.strftime("%d %b") }}{% if e.ended_at %}, ended{% elif not e.is_active() %}, expired{% else %}, active{% endif %}){% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+
+  <h2 id="snmp">SNMP credentials</h2>
+  <p class="dim small">Stored only on this device (never synced, never shown again). Tried in order on each target; the result
+    records which one answered by its label. Read-only: netcaliper never sends SNMP SET.</p>
+  {% if snmp %}
+  <table class="kv">{% for c in snmp %}
+    <tr><th>{{ c.label }}</th><td>v{{ c.version }} · {{ c.level }}{% if c.user %} · user {{ c.user }}{% endif %}
+      <button class="btn btn-alt btn-sm" hx-post="/settings/snmp/{{ c.label | urlencode }}/delete" hx-target="#snmp-msg" hx-confirm="Delete {{ c.label }}?">{{ icon("forget") }} Delete</button></td></tr>
+  {% endfor %}</table>
+  {% endif %}
+  <form class="inline wrap" hx-post="/settings/snmp" hx-target="#snmp-msg" hx-on::after-request="if(event.detail.successful)this.reset()">
+    <input name="label" placeholder="label" size="8" maxlength="32" autocomplete="off">
+    <select name="version" title="SNMP version"><option value="2c">v2c</option><option value="3">v3</option><option value="1">v1</option></select>
+    <input name="community" type="password" placeholder="community (v1/v2c)" size="14" autocomplete="off">
+    <input name="user" placeholder="v3 user" size="8" autocomplete="off">
+    <select name="auth" title="v3 auth"><option value="">no auth</option><option value="sha256">SHA-256</option><option value="sha">SHA-1</option><option value="md5">MD5</option></select>
+    <input name="auth_password" type="password" placeholder="auth password" size="12" autocomplete="off">
+    <select name="priv" title="v3 privacy"><option value="">no privacy</option><option value="aes">AES-128</option></select>
+    <input name="priv_password" type="password" placeholder="privacy password" size="12" autocomplete="off">
+    <button class="btn">{{ icon("save") }} Add</button>
+  </form>
+  <div id="snmp-msg"></div>
+
   <h2>Profiles</h2>
   <table class="kv">
     {% for p in profiles %}

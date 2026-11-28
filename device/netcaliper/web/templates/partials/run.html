@@ -16,6 +16,7 @@
     {% endfor %}
   </table>
   {% if run.done %}<p><a href="/results/{{ run.run_id }}">{{ icon("details") }} Details →</a></p>
+  {% if run.profile_id.startswith("discovery") %}<div class="disc-view" hx-get="/partials/discovery/view/{{ run.run_id }}" hx-trigger="load" hx-swap="innerHTML"></div>{% endif %}
   {% if run.profile_id.startswith("wifi") %}<div class="wifi-view" hx-get="/partials/wifi/view/{{ run.run_id }}" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
   {% endif %}
 </div>

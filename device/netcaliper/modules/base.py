@@ -13,6 +13,7 @@ from typing import Any, ClassVar, Generic, Literal, Protocol, TypeVar
 from pydantic import BaseModel, Field
 
 from ..core.engagement import ScopeGuard
+from ..core.oui import OuiDb
 from ..core.records import Finding, Status
 from ..drivers.base import Capability
 from ..drivers.registry import HardwareRegistry
@@ -25,10 +26,16 @@ class Activity(StrEnum):
 
 
 class ModuleConfig(BaseModel):
-    """Base for module configs. ACTIVE modules must expose their targets via `targets()`."""
+    """Base for module configs. ACTIVE modules must expose their targets via `scope_targets()`
+    (IP addresses / networks; the runner authorizes exactly these and the agent enforces them)."""
 
-    def targets(self) -> list[str]:
+    def scope_targets(self) -> list[str]:
         return []
+
+    def bind_session(self, session: dict[str, Any]) -> None:
+        """ACTIVE modules may derive targets from earlier steps (e.g. the gateway) here; the runner
+        calls this *before* authorizing, so the guard and the audit log see concrete targets."""
+        return None
 
 
 class ModuleResult(BaseModel):
@@ -65,6 +72,7 @@ class RunContext:
     session: dict[str, Any] = field(default_factory=dict)  # per-run shared state (e.g. the DHCP lease)
     agent: Caller | None = None  # set in core when test-ns modules must run in the agent
     radios: dict[str, str] = field(default_factory=dict)  # role ("test-wifi", "monitor") -> ifname
+    oui: OuiDb | None = None  # vendor lookup (core only)
 
 
 C = TypeVar("C", bound=ModuleConfig)

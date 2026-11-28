@@ -23,7 +23,7 @@ from netcaliper.modules.thresholds import Threshold, worst
 class TargetsCfg(ModuleConfig):
     hosts: list[str] = []
 
-    def targets(self) -> list[str]:
+    def scope_targets(self) -> list[str]:
         return self.hosts
 
 

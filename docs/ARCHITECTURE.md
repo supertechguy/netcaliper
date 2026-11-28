@@ -191,8 +191,13 @@ gateway, …) in mock mode, so the whole AutoTest runs on x86. In real mode the 
 capability check, thresholds and persistence, and sends `executor = "test-ns"` modules to the agent's
 `module.run` RPC with the interface (resolved by **role**, `test-wired`) and the run's `session`
 (e.g. the DHCP lease); the agent returns the result plus the updated session, so it stays stateless
-between calls. The agent only runs PASSIVE test-ns modules — ACTIVE modules are refused there until
-a signed authorization from core's scope guard can be handed across. `AutoTest` (`modules/autotest.py`)
+between calls. For an ACTIVE test-ns module the runner first lets the module bind its auto targets from
+the session (`bind_session`), asks the scope guard to authorize `scope_targets()` (denials are
+audited and the step is skipped), and sends an `authorization` `{engagement_id, module, run_id, nets,
+expires_at}` with the call. The agent accepts ACTIVE modules only with one that matches the module
+and run, expires within the module timeout, and covers every target; the SNMP socket refuses any
+destination outside `nets`. No signature is needed: only core can reach the agent socket
+(`SO_PEERCRED`). `AutoTest` (`modules/autotest.py`)
 runs profiles one at a time; `background` modules (the LLDP/CDP/EDP listener) start when reached
 and are collected at the end so their listening window overlaps the rest. Profiles are YAML:
 built-in `netcaliper/profiles/`, local overrides in `/etc/netcaliper/profiles/` (same id wins).
@@ -222,7 +227,9 @@ scan → channels → connect → DHCP → DNS → gateway → targets → roam 
 | Monitor / locate | monitor mode on the `monitor` radio, AF_PACKET + own radiotap/802.11 header parser (`net/dot11.py`), channel hopping | client↔AP mapping from data-frame DS bits, probe requests, deauth/disassoc counting (flood finding). **Headers only**: data payloads are never read or kept. Locate samples one transmitter's dBm on one channel (`wifi.sample`, ~10 samples/s) |
 | nmap | subprocess `nmap --privileged -oX -` (works with ambient caps), XML parsed | stream progress via `--stats-every` |
 | Vuln lookup | **decoupled**: scan in netns → CPEs → enrichment in core (see §8) | `vulners` NSE needs internet from the *test* network |
-| SNMP | pysnmp (v1/v2c/v3, async) | |
+| SNMP | **own client** (`net/snmp.py`: BER, GET/GETNEXT/GETBULK, v1/v2c, v3 USM with HMAC-MD5/SHA-1/SHA-256 auth and AES-128-CFB privacy via `cryptography`); MIB reads in `net/snmpmib.py` | pysnmp 7 needs Python ≥ 3.11.5 (Bookworm has 3.11.2). Read-only by construction (no SET). Two counter polls `rate_interval_s` apart give utilisation and error/discard rates; per-table row caps; credentials tried in order |
+| Host discovery | own ARP sweep (raw socket, duplicate-IP detection), ICMP TTL, mDNS DNS-SD browse, SSDP M-SEARCH + description (≤ 64 KiB, only from the responder's own IP), NetBIOS node status, reverse PTR via the DHCP DNS servers (`net/hostscan.py`) | attached subnet only, capped at /22 and 200 pps; hosts only a router's ARP table knows are listed "via router" and never probed |
+| Inventory | pure post-processing (`modules/inventory.py`): OUI vendor (`core/oui.py`, IEEE CSVs → `oui.sqlite`, downloaded by `netcaliper oui update`), classification with a reason, attachment = edge port with fewest learned MACs (never a port facing another switch), topology from LLDP/CDP + SNMP neighbour tables, problems → findings | the Discovery screen renders the topology as server-side SVG; all network-supplied text is escaped |
 | BLE | bleak (BlueZ D-Bus) | |
 | SDR | `rtl_433 -F json` and `rtl_power` subprocesses, parsed streams | |
 | nRF24 | pyusb port of RFStorm/MouseJack tooling (Python 3) | |

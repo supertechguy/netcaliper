@@ -130,3 +130,29 @@ main.login { display: flex; flex-direction: column; gap: 18px; align-items: cent
 .login-brand .wordmark { height: 48px; width: auto; color: var(--fg); filter: drop-shadow(0 0 6px var(--fg-dim)); }
 main.login form { display: flex; gap: 10px; align-items: end; }
 main.login label { display: flex; flex-direction: column; gap: 4px; font-size: .8em; color: var(--fg-dim); }
+
+/* discovery */
+.cats { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.btn-chip { min-height: 48px; padding: 0 .7em; font-size: .7em; color: var(--fg-dim); background: var(--bg-2); border: 1px solid var(--fg-faint); }
+.btn-chip.on { color: var(--fg); border-color: var(--fg); }
+.btn-sm { min-height: 36px; padding: 0 .5em; font-size: .7em; margin-left: .5em; }
+.disc h3 { font-size: .85em; margin: 10px 0 4px; display: inline-flex; gap: .4em; align-items: center; }
+.disc-split { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 12px; align-items: start; }
+.host-detail { background: var(--bg-2); border: 1px solid var(--fg-faint); padding: 6px 10px; font-size: .9em;
+  position: sticky; top: 0; max-height: 520px; overflow: auto; }
+.host-detail h3 { margin-top: 2px; }
+table.grid tr.click { cursor: pointer; }
+td.nowrap { white-space: nowrap; }
+table.grid tr.click:hover td, table.grid tr.click:focus td { background: var(--bg-3); }
+table.grid tr.dim td { color: var(--fg-dim); }
+table.ifs td { padding: 2px 6px; }
+.list.problems li.sev-high, .list.problems li.sev-medium { color: var(--warn); }
+.topo-box summary { list-style: none; cursor: pointer; }
+svg.topo { width: 100%; height: auto; max-height: 620px; margin-top: 4px; }
+svg.topo .tl { stroke: var(--fg-dim); stroke-width: 2; }
+svg.topo .tp { fill: var(--fg-dim); font: 12px var(--font); }
+svg.topo .tn rect { fill: var(--bg-2); stroke: var(--fg); stroke-width: 1.5; }
+svg.topo .tn.us rect { stroke: var(--info); }
+svg.topo .tn svg { color: var(--fg); }
+svg.topo .tn1 { fill: var(--fg); font: 15px var(--font); }
+svg.topo .tn2 { fill: var(--fg-dim); font: 12px var(--font); }

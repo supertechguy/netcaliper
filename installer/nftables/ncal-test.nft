@@ -20,6 +20,9 @@ table inet netcaliper {
 		meta l4proto { icmp, ipv6-icmp } accept
 		udp dport 68 accept comment "DHCPv4 client"
 		udp dport 546 accept comment "DHCPv6 client"
+		# Discovery: answers to our multicast/broadcast queries come from addresses conntrack never saw.
+		udp sport { 137, 161, 1900, 5353 } accept comment "NBNS, SNMP, SSDP, mDNS replies"
+		udp dport 5353 accept comment "mDNS multicast responses"
 		tcp dport @reflector_tcp accept
 		udp dport @reflector_udp accept
 	}

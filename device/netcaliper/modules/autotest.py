@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -22,6 +23,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from ..core.engagement import ScopeGuard
 from ..core.ids import new_id, utcnow
+from ..core.oui import OuiDb
 from ..core.records import Status, TestRun
 from ..core.repo import Repository
 from ..drivers.base import Role
@@ -85,6 +87,7 @@ class RunState(BaseModel):
     started_at: datetime = Field(default_factory=utcnow)
     finished_at: datetime | None = None
     interface: str | None = None
+    subnet: str | None = None  # from this run's DHCP lease (pre-fills the engagement form)
     message: str = ""
     steps: list[StepState] = Field(default_factory=list)
 
@@ -107,13 +110,15 @@ class AutoTest:
         net: TestNet | None = None,  # in-process (mock mode)
         agent: Caller | None = None,  # real mode: test-ns modules run in the agent
         test_netns: str | None = None,
-        guard_factory: Callable[[], ScopeGuard] = lambda: ScopeGuard(None),
+        guard_factory: Callable[[], Awaitable[ScopeGuard]] | None = None,  # e.g. EngagementStore.guard
+        oui: OuiDb | None = None,
         clock_synced: Callable[[], bool] = lambda: False,
         resolve: Callable[[ModuleStep], ModuleStep] = lambda s: s,  # e.g. inject local secrets
     ) -> None:
         self.runner, self.registry, self.repo = runner, registry, repo
         self.net, self.agent, self.test_netns = net, agent, test_netns
         self.guard_factory, self.clock_synced, self.resolve = guard_factory, clock_synced, resolve
+        self.oui = oui
         self.current: RunState | None = None
         self.history: dict[str, RunState] = {}  # this boot's runs, newest last
         self._task: asyncio.Task[RunState] | None = None
@@ -193,7 +198,8 @@ class AutoTest:
         ctx = RunContext(
             run_id=state.run_id,
             hardware=self.registry,
-            guard=self.guard_factory(),
+            guard=await self.guard_factory() if self.guard_factory else ScopeGuard(None),
+            oui=self.oui,
             net=self.net,
             ifname=ifname,
             agent=self.agent,
@@ -236,6 +242,12 @@ class AutoTest:
             state.message = "cancelled"
             raise
         finally:
+            lease = ctx.session.get("lease") or {}
+            if lease.get("ip") and lease.get("prefixlen"):
+                with contextlib.suppress(ValueError):
+                    state.subnet = str(
+                        ipaddress.ip_network(f"{lease['ip']}/{lease['prefixlen']}", strict=False)
+                    )
             if profile.interface == "test-wifi" and ifname and not problem:
                 await self._wifi_end(ifname)
             await self._finish(run, state)

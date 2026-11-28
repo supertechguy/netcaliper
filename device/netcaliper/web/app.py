@@ -23,7 +23,9 @@ from ..core.certs import CertStore
 from ..core.clock import clock_synced
 from ..core.config import Settings
 from ..core.db import Database
+from ..core.engagement import EngagementStore
 from ..core.ids import utcnow
+from ..core.oui import OuiDb
 from ..core.outbox import Outbox
 from ..core.repo import Repository
 from ..core.rpc import RpcClient
@@ -36,6 +38,8 @@ from ..modules.registry import all_modules
 from ..modules.runner import ModuleRunner, ModuleStep
 from ..net.base import TestNet
 from .auth import COOKIE, Auth
+from .discovery import install as install_discovery
+from .discovery import snmp_credentials
 from .icons import icon, wordmark
 from .kiosk import blank_after_s, on_ac, read_env
 from .sections import BY_SLUG, SECTIONS
@@ -130,6 +134,7 @@ def create_app(
         app.state.db = db
         app.state.outbox = Outbox(db)
         app.state.repo = repo = Repository(db)
+        app.state.engagements = engagements = EngagementStore(db, AuditLog(db))
         secrets = app.state.secrets
 
         def resolve_step(step: ModuleStep) -> ModuleStep:
@@ -138,6 +143,11 @@ def create_app(
                 cred = secrets.get("dot1x") or {}
                 cfg = {**cred, **{k: v for k, v in step.config.items() if v not in (None, "")}}
                 step = step.model_copy(update={"config": cfg})
+            if step.module == "discovery.snmp":
+                # always from the local store: profiles (local or cloud) never carry SNMP secrets
+                step = step.model_copy(
+                    update={"config": {**step.config, "credentials": snmp_credentials(secrets)}}
+                )
             return resolve_wifi(step, secrets, app.state.certs)
 
         modules = all_modules()
@@ -155,6 +165,8 @@ def create_app(
             test_netns=settings.test_netns,
             clock_synced=clock_synced,
             resolve=resolve_step,
+            guard_factory=engagements.guard,
+            oui=OuiDb(settings.oui_path),
         )
         if app.state.plane is None and real:
             app.state.plane = TestPlane(RpcClient(settings.helper_socket), settings.test_netns, AuditLog(db))
@@ -421,6 +433,7 @@ def create_app(
         RpcClient(settings.agent_socket, timeout=30) if real else None,
     )
     install_settings(app, templates, ctx, notice, profiles)
+    install_discovery(app, templates, ctx, start_partial, notice)
 
     # JSON API
     @app.get("/api/v1/profiles")

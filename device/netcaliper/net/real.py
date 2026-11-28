@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from . import app, discovery, dot1x, ip4, ipv6, link
+from . import app, discovery, dot1x, hostscan, ip4, ipv6, link, snmp, snmpmib
 from . import dhcp as dhcp4
 from .base import (
     ArpResult,
@@ -12,11 +12,15 @@ from .base import (
     Dhcp6Result,
     DnsResult,
     Dot1xResult,
+    HostScan,
+    HostScanConfig,
     Lease,
     LinkStatus,
     Neighbor,
     PingResult,
     RouterAdvert,
+    SnmpDevice,
+    SnmpPollConfig,
     TlsFiles,
 )
 from .packets import iface_mac
@@ -104,3 +108,21 @@ class RealNet(WifiReal):
 
     async def cable_test(self, ifname: str) -> CableResult:
         return await link.cable_test(ifname)
+
+    async def discover_hosts(self, ifname: str, lease: Lease, cfg: HostScanConfig) -> HostScan:
+        return await hostscan.discover(ifname, iface_mac(ifname), lease, cfg)
+
+    async def snmp_poll(
+        self,
+        ifname: str,
+        targets: list[str],
+        creds: list[snmp.Credentials],
+        nets: list[str],
+        cfg: SnmpPollConfig,
+    ) -> list[SnmpDevice]:
+        """Every destination is checked against `nets` (the engagement scope) by the transport."""
+
+        async def make(target: str) -> snmp.Transport:
+            return await snmp.udp_transport(target, nets, ifname)
+
+        return await snmpmib.poll_all(targets, creds, make, cfg)

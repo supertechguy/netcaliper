@@ -212,7 +212,7 @@ export function checkProfile(p: unknown): string | null {
     if (st.thresholds !== undefined && !Array.isArray(st.thresholds)) return "step.thresholds must be a list";
   }
   // Credentials never live in the cloud: they stay in the device's local secret store.
-  if (/"(password|passphrase|private_key_password|psk)"\s*:/i.test(JSON.stringify(x.steps)))
+  if (/"(password|passphrase|private_key_password|psk|community|auth_password|priv_password|credentials)"\s*:/i.test(JSON.stringify(x.steps)))
     return "credentials can't be stored in cloud profiles — save them on the device";
   return null;
 }

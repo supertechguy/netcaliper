@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Discovery · netcaliper{% endblock %}
+{% block main %}
+<section class="page discovery">
+  <h1>{{ icon("discovery", "ico h-ico") }} Discovery</h1>
+  <p class="dim small sub">
+    port: {% if iface %}{{ iface.name }}{% if iface.ifname %} · {{ iface.ifname }}{% endif %}{% else %}<span class="warn">no wired test port</span>{% endif %}
+    · SNMP: {% if engagement %}{{ icon("engagement") }} engagement “{{ engagement.name }}” ({{ engagement.authorized_cidrs | join(", ") }}, until {{ engagement.expires_at.strftime("%H:%M %d %b") }} UTC){% else %}<a href="/s/settings#engagement">needs an engagement</a>{% endif %}
+    · {% if creds %}{{ creds | length }} credential{{ "s" if creds | length != 1 }}{% else %}<a href="/s/settings#snmp">no credentials</a>{% endif %}
+    · vendors: {% if oui_count %}{{ "{:,}".format(oui_count) }} prefixes{% else %}<span class="dim">OUI database not downloaded (netcaliper oui update)</span>{% endif %}{% if mock %} · simulated{% endif %}</p>
+  <div class="wired-grid">
+    <div class="tests">
+      <button class="btn btn-test" hx-post="/discovery/run" hx-target="#run" autofocus>
+        <span class="lbl">{{ icon("discovery") }} Discover</span><span class="hint">hosts, names, LLDP{% if engagement and creds %}, SNMP gateway + switch{% endif %}</span>
+      </button>
+      <button class="btn btn-alt" hx-post="/autotest/cancel" hx-swap="none">{{ icon("cancel") }} Cancel</button>
+    </div>
+    <details class="forms-box"{% if not engagement %} hidden{% endif %}>
+      <summary class="btn btn-alt">{{ icon("engagement") }} SNMP targets</summary>
+      <form class="inline wrap" hx-post="/discovery/run" hx-target="#run">
+        <input name="snmp_targets" placeholder="e.g. 192.168.1.2 192.168.1.0/24" size="34" autocomplete="off" spellcheck="false">
+        <button class="btn">{{ icon("discovery") }} Discover + SNMP</button>
+        <span class="dim small">IPv4 addresses or networks up to /24, inside the engagement. Empty = gateway + LLDP/CDP management addresses.</span>
+      </form>
+    </details>
+  </div>
+  <div id="run">{% if run %}{% include "partials/run.html" %}{% elif last_id %}<div class="disc-view" hx-get="/partials/discovery/view/{{ last_id }}" hx-trigger="load" hx-swap="innerHTML"></div>{% endif %}</div>
+</section>
+{% endblock %}
+{% block keyhints %}<kbd>←↑→↓</kbd> choose · <kbd>Enter</kbd> run / host details · <kbd>Esc</kbd> back{% endblock %}

@@ -14,7 +14,17 @@ from ..core.audit import AuditLog
 from ..core.https import check_url
 from ..core.sync import CloudSync, SyncError
 from .auth import COOKIE, MIN_PASSWORD, SESSION_S, Auth, cert_fingerprint
+from .discovery import snmp_labels
 from .sections import BY_SLUG
+
+
+def suggest_cidr(app: FastAPI) -> str:
+    """The test port's current subnet, if the last run got a lease (pre-fills the engagement form)."""
+    at = app.state.autotest
+    for run in reversed(list(at.history.values())):
+        if run.subnet:
+            return str(run.subnet)
+    return ""
 
 
 def install(
@@ -64,6 +74,10 @@ def install(
                 section=BY_SLUG["settings"],
                 profiles=list(profiles().values()),
                 remote=remote_info(request),
+                engagement=await app.state.engagements.active(),
+                engagements=await app.state.engagements.recent(5),
+                snmp=snmp_labels(app.state.secrets),
+                suggest_cidr=suggest_cidr(app),
             ),
         )
 

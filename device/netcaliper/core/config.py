@@ -66,6 +66,10 @@ class Settings(BaseModel):
         return self.data_dir / "cloud-profiles"
 
     @property
+    def oui_path(self) -> Path:
+        return self.data_dir / "oui.sqlite"
+
+    @property
     def artifacts_dir(self) -> Path:
         return self.data_dir / "artifacts"
 

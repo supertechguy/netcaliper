@@ -11,6 +11,7 @@ import asyncio
 import itertools
 import random
 
+from . import disc_mock
 from .base import (
     ArpResult,
     CableResult,
@@ -19,13 +20,19 @@ from .base import (
     DhcpOffer,
     DnsResult,
     Dot1xResult,
+    HostScan,
+    HostScanConfig,
     Lease,
     LinkStatus,
     Neighbor,
     PingResult,
     RouterAdvert,
+    SnmpDevice,
+    SnmpPollConfig,
     TlsFiles,
 )
+from .disc_mock import MockSnmp
+from .snmp import Credentials
 from .wifi_mock import MockAp, WifiMock
 
 GBE = ["10baseT/Half", "10baseT/Full", "100baseT/Half", "100baseT/Full", "1000baseT/Full"]
@@ -49,6 +56,10 @@ class MockNet(WifiMock):
         delay: float = 0.0,
         wifi_aps: list[MockAp] | None = None,
         deauth_flood: bool = False,
+        dup_ip: bool = False,  # discovery: two MACs answer for one IP
+        port_errors: bool = False,  # SNMP: an access port accumulating input errors
+        duplex_mismatch: bool = False,  # CDP says half duplex while our link is full; SNMP port half
+        snmp_v3_only: bool = False,  # SNMP agents ignore the v2c community
     ) -> None:
         self.rnd = random.Random(seed)  # noqa: S311 - simulation, not crypto
         self.rogue_dhcp, self.no_dhcp, self.dead_gateway, self.dns_fail = (
@@ -68,6 +79,8 @@ class MockNet(WifiMock):
         self._wifi_init(wifi_aps, deauth_flood)
         self.vlans: set[str] = set()
         self.applied: dict[str, Lease] = {}
+        self.dup_ip, self.duplex_mismatch = dup_ip, duplex_mismatch
+        self.snmp = MockSnmp(port_errors=port_errors, duplex_mismatch=duplex_mismatch, v3_only=snmp_v3_only)
 
     def _ms(self, lo: float, hi: float) -> float:
         return round(self.rnd.uniform(lo, hi), 2)
@@ -246,7 +259,7 @@ class MockNet(WifiMock):
                 platform="Simulated",
                 native_vlan=10,
                 voice_vlan=20,
-                duplex="full",
+                duplex="half" if self.duplex_mismatch else "full",
                 capabilities=["switch", "igmp"],
                 ttl_s=180,
             ),
@@ -334,3 +347,12 @@ class MockNet(WifiMock):
 
     async def cable_test(self, ifname: str) -> CableResult:
         return CableResult(supported=False, error="PHY has no cable diagnostics (simulated AX88179)")
+
+    async def discover_hosts(self, ifname: str, lease: Lease, cfg: HostScanConfig) -> HostScan:
+        await self._wait()
+        return disc_mock.scan(lease, cfg, self.dup_ip)
+
+    async def snmp_poll(
+        self, ifname: str, targets: list[str], creds: list[Credentials], nets: list[str], cfg: SnmpPollConfig
+    ) -> list[SnmpDevice]:
+        return await self.snmp.poll(targets, creds, nets, cfg)
