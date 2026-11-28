@@ -68,7 +68,7 @@ module interface in both.
 | `netcaliper-agent.service` | `netcaliper` | `NET_RAW NET_ADMIN` (ambient) | test-plane executor inside `ncal-test` |
 | `netcaliper-core.service` | `netcaliper` | `NET_RAW NET_ADMIN` (ambient) | web/API, DB, scheduler, root-ns drivers |
 | `netcaliper-kiosk.service` | `ncal-kiosk` | none | `cage -- chromium --kiosk http://localhost:8080` on tty1, `Restart=always` |
-| `netcaliper-sync.timer/.service` | `netcaliper` | — | triggers outbox flush + config pull (core also syncs opportunistically) |
+| (sync) | — | — | outbox flush + config pull run as a task inside core (no separate timer) |
 
 The kiosk runs as its own user with no network capabilities: a browser exploit from a malicious
 captive portal page rendered in the UI can't touch raw sockets.

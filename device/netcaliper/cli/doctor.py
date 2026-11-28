@@ -42,7 +42,6 @@ UNITS = (
     "netcaliper-agent",
     "netcaliper-core",
     "netcaliper-kiosk",
-    "netcaliper-sync.timer",
 )
 
 
