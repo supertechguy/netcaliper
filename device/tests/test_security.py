@@ -268,6 +268,9 @@ def test_cpe_conversion() -> None:
     assert to_cpe23("cpe:/a:openbsd:openssh") is None  # no version: far too broad to look up
     assert to_cpe23("cpe:/o:linux:linux_kernel:5.4") == "cpe:2.3:o:linux:linux_kernel:5.4"
     assert to_cpe23("cpe:/a:x:y:1.0&apiKey=z") is None
+    assert to_cpe23("cpe:/a:samba:samba:4") is None  # a bare major matches nearly every CVE
+    assert to_cpe23("cpe:/a:matt_johnston:dropbear_ssh_server:2019.78") is not None
+    assert to_cpe23("cpe:/a:vendor:fw:7r2") is not None
 
 
 def test_parse_nvd_picks_best_metric_and_sorts() -> None:

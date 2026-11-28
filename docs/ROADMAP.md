@@ -54,7 +54,7 @@
 | 3 | Wi-Fi core | multi-radio scan, IE decoding, channel/interference analysis, connection test (PSK + EAP), roaming, client discovery (monitor), locate | done (uConsole: scan on both radios, PSK/SAE connect + DHCP vs a lab AP, monitor + locate on the MT7610U; hwsim netns test incl. roaming; EAP verified by config tests only) |
 | 4 | Cloud sync v1 | Worker + D1 + migrations + Actions deploy, enroll, sync, config pull, Access JWT check, usage meter + back-off, retention cron, basic dashboard | done (deployed 2026-11-28 to netcaliper.supertechguy.net behind Access; uConsole enrolled and syncing; findings show the SSID/BSSID they refer to) |
 | 5 | Discovery | ARP/ICMP/mDNS/SSDP/NetBIOS/LLDP, SNMP v1/2c/3, OUI DB, classification, topology, problem detection | done (uConsole on a real /24: ~62 hosts named, vendored and placed on switch ports, LLDP to the gateway, SNMP v2c poll of the core switch under an engagement, inferred FDB link in the topology, synced to the cloud; netns test as root for mDNS/SSDP/NBNS/SNMP v2c+v3 and agent scope refusals. SNMP v3 against a real agent and the problem rules verified on mock/netns only) |
-| 6 | Security | engagements + audit UI, scope guard, nmap + NSE + CVE enrichment, policy engine, rogue detection, wireless posture, segmentation, inventory export | in progress (modules, Security screen, cloud policies, netns tests and docs done; uConsole verification on a real LAN next) |
+| 6 | Security | engagements + audit UI, scope guard, nmap + NSE + CVE enrichment, policy engine, rogue detection, wireless posture, segmentation, inventory export | in progress (all built and tested; verified on the uConsole on a real LAN 2026-11-28 — quick/standard scans, NVD + KEV, posture, baseline + rogue check, engagement module limits; dashboard policy pull waits for the cloud deploy) |
 | 7 | AirMapper | floor plans, walk-and-click survey (passive/active), heatmaps, survey sync + dashboard viewer | planned |
 | 8 | RF & BLE | BLE discovery/locate, nRF24 2.4 GHz sweep + MouseJack detection, rtl_433 inventory, rtl_power sweeps | planned |
 | 9 | Perf, capture, reports | iperf3 + reflector/peer mode, path analysis, packet capture, HTML/PDF reports (device + cloud share links) | planned |
@@ -143,7 +143,7 @@
 | Remote browser access (login + TLS on mgmt) | E | `web` | — | 4 | done (HTTPS :8443, scrypt password, sessions, throttling; verified on the uConsole) |
 | HTML + PDF per-run and per-site reports | E/C | `reports` | — | 9 | planned |
 | Cloud: enroll, sync, config pull, dashboard | E/C (Link-Live) | `cloud/` | — | 4 | done (deployed 2026-11-28; uConsole enrolled) |
-| Cloud: policy + baseline editor (pushed via config pull), per-list CSV export | E/C | `cloud/` | — | 6 | built (local tests) |
+| Cloud: policy + baseline editor (pushed via config pull), per-list CSV export | E/C | `cloud/` | — | 6 | built (local tests; not deployed yet) |
 | Cloud: survey viewer, findings, audit, editors, share links | E/C | `cloud/` | — | 4–9 | planned |
 
 ## Known hardware limits (summary — details in HARDWARE.md)

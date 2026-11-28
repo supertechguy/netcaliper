@@ -44,9 +44,10 @@ class Cve(BaseModel):
 
 
 def to_cpe23(cpe: str) -> str | None:
-    """nmap's CPE 2.2 URI → a CPE 2.3 match string; None unless it names a version (too broad)."""
+    """nmap's CPE 2.2 URI → a CPE 2.3 match string; None unless it names a precise version.
+    No version, or a bare major ("samba:4"), would match nearly every CVE of the product."""
     m = re.fullmatch(r"cpe:/([aho]):([^:]+):([^:]+):([^:]+)(?::.*)?", cpe.strip().lower())
-    if not m or not re.match(r"[0-9]", m[4]):
+    if not m or not re.match(r"[0-9]+[._-]?[0-9a-z]", m[4]) or re.fullmatch(r"[0-9]+", m[4]):
         return None
     if not all(re.fullmatch(r"[a-z0-9._~%+-]+", g) for g in m.groups()):
         return None
@@ -118,7 +119,7 @@ class CveLookup:
         return [Cve.model_validate(c) for c in json.loads(row[1])]
 
     async def lookup(self, cpe: str) -> list[Cve] | None:
-        """CVEs for one nmap CPE; None = couldn't check (offline, rate-limited, no version)."""
+        """CVEs for one nmap CPE; None = couldn't check (offline, rate-limited, no precise version)."""
         m = to_cpe23(cpe)
         if m is None:
             return None

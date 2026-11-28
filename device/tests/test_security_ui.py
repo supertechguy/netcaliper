@@ -8,6 +8,7 @@ import csv
 import io
 import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -187,3 +188,45 @@ async def test_settings_security_key_is_write_only(app: Any) -> None:
         kev = await k.post("/settings/security/kev")
         assert "KEV catalog: 1 known" in kev.text
         assert "updated" in (await k.get("/s/settings")).text
+
+
+def test_trust_current_covers_every_switch_the_rogue_check_sees() -> None:
+    """Seen on a real LAN: the baseline took switches from an old wired.switchinfo result only, while the
+    rogue check also hears LLDP during discovery.hosts — so the user's own core switch was flagged."""
+    from netcaliper.core.records import TestResult
+    from netcaliper.modules.policy import rogue_checks
+    from netcaliper.web.security import trust_current
+
+    heard = [{"system_name": "edge-router", "chassis_id": "02:00:00:00:00:01"}, {"system_name": "core-sw"}]
+    snmp = [
+        {
+            "target": "192.168.1.2",
+            "sys_name": "core-sw",
+            "neighbors": [
+                {"remote_name": "idf-sw", "capabilities": ["bridge"]},
+                {"remote_name": "a-phone", "capabilities": ["telephone"]},
+            ],
+        }
+    ]
+
+    def res(module: str, details: dict[str, Any]) -> TestResult:
+        now = datetime.now(UTC)
+        return TestResult(
+            run_id="01a00000-0000-7000-8000-000000000000",
+            module_id=module,
+            module_version="1",
+            status="pass",
+            started_at=now,
+            finished_at=now,
+            details=details,
+        )
+
+    results = {
+        "discovery.hosts": res("discovery.hosts", {"neighbors": heard}),
+        "discovery.snmp": res("discovery.snmp", {"devices": snmp}),
+        "wired.dhcp": res("wired.dhcp", {"server_id": "192.168.1.1"}),
+    }
+    known = trust_current(results, [], [])
+    assert known.switches == ["core-sw", "edge-router", "idf-sw"]
+    session = {"neighbors": heard, "snmp": snmp, "lease": {"server_id": "192.168.1.1"}}
+    assert not [r for r in rogue_checks(session, known) if r["rule"] == "rogue.switch"]

@@ -19,6 +19,7 @@ from typing import Any
 
 from pydantic import Field, field_validator
 
+from ..core.cve import to_cpe23
 from ..core.engagement import ScopeError
 from ..core.records import Finding, Severity
 from ..drivers.base import Capability as C
@@ -179,10 +180,11 @@ class SecurityVuln(TestModule[VulnConfig]):
             return ModuleResult(
                 status="pass", message="no software versions identified (use the standard or deep preset)"
             )
+        vague = sorted(c for c in where if to_cpe23(c) is None)  # no precise version: not looked up
         kev = await ctx.cve.kev()
         rows: list[dict[str, Any]] = []
         unchecked: list[str] = []
-        cpes = sorted(where)[: cfg.max_cpes]
+        cpes = sorted(c for c in where if c not in vague)[: cfg.max_cpes]
         for i, cpe in enumerate(cpes):
             await ctx.progress(100 * i / len(cpes), f"NVD {cpe}", None)
             cves = await ctx.cve.lookup(cpe)
@@ -227,6 +229,7 @@ class SecurityVuln(TestModule[VulnConfig]):
         metrics: dict[str, Any] = {
             "cpes": len(where),
             "cpes_checked": len(cpes) - len(unchecked),
+            "cpes_no_version": len(vague),
             "cves": len(rows),
             "kev": n_kev,
             "critical": sum(1 for r in rows if (r["cvss"] or 0) >= 9),
@@ -239,6 +242,8 @@ class SecurityVuln(TestModule[VulnConfig]):
             msg += f", {n_kev} known exploited"
         if unchecked:
             msg += f"; {len(unchecked)} not checked (NVD unreachable or rate-limited)"
+        if vague:
+            msg += f"; {len(vague)} without a precise version (not looked up)"
         status = (
             "fail" if n_kev else "warn" if any((r["cvss"] or 0) >= 7 for r in rows) or unchecked else "pass"
         )
@@ -247,5 +252,10 @@ class SecurityVuln(TestModule[VulnConfig]):
             message=msg,
             metrics=metrics,
             findings=findings,
-            details={"cves": rows[:300], "not_checked": unchecked, "kev_catalog": kev is not None},
+            details={
+                "cves": rows[:300],
+                "not_checked": unchecked,
+                "no_version": vague,
+                "kev_catalog": kev is not None,
+            },
         )

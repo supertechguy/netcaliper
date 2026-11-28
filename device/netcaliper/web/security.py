@@ -34,7 +34,7 @@ from ..core.records import TestResult
 from ..core.repo import Repository
 from ..core.secrets import SecretStore
 from ..modules.autotest import AutoTest, Profile, RunState, load_profiles
-from ..modules.policy import MIN_RANK, SEC_RANK, sec_class
+from ..modules.policy import MIN_RANK, SEC_RANK, sec_class, seen_switches
 from ..modules.security import NmapConfig
 from ..modules.segmentation import SegMatrix, SegProbe, SegSource
 from .sections import BY_SLUG
@@ -171,11 +171,12 @@ def trust_current(results: dict[str, TestResult], ssids: list[str], scan: list[d
         known.ipv6_routers = sorted(
             {str(r["router"]) for r in v6.details.get("routers", []) if r.get("lifetime_s", 0) > 0}
         )
-    names: set[str] = set()
-    sw = results.get("wired.switchinfo")
-    for n in sw.details.get("neighbors", []) if sw else []:
-        if n.get("system_name") or n.get("chassis_id"):
-            names.add(str(n.get("system_name") or n.get("chassis_id")))
+    neighbors: list[dict[str, Any]] = []
+    for m in ("discovery.hosts", "wired.switchinfo"):
+        r = results.get(m)
+        neighbors += r.details.get("neighbors") or [] if r else []
+    snmp = results.get("discovery.snmp")
+    names = set(seen_switches(neighbors, snmp.details.get("devices") or [] if snmp else []))
     inv = results.get("discovery.inventory")
     for node in (inv.details.get("topology") or {}).get("nodes", []) if inv else []:
         if node.get("kind") not in ("us",) and node.get("name"):
@@ -445,7 +446,15 @@ def install(
         form = await request.form()
         ssids = [str(s)[:32] for s in form.getlist("ssid")][:20]
         res: dict[str, TestResult] = {}
-        for m in ("wired.dhcp", "wired.ipv6", "wired.switchinfo", "discovery.inventory", "wifi.scan"):
+        for m in (
+            "wired.dhcp",
+            "wired.ipv6",
+            "wired.switchinfo",
+            "discovery.hosts",
+            "discovery.snmp",
+            "discovery.inventory",
+            "wifi.scan",
+        ):
             r = await latest_module(m)
             if r:
                 res[m] = r

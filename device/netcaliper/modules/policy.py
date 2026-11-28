@@ -317,6 +317,22 @@ class RogueConfig(ModuleConfig):
     pass
 
 
+def seen_switches(neighbors: list[dict[str, Any]], snmp: list[dict[str, Any]]) -> dict[str, str]:
+    """Switch/router names → "via …": LLDP/CDP heard on our port, plus neighbours with a bridge/switch/
+    router capability in polled SNMP devices' tables. Shared by the rogue check and "Trust current"."""
+    seen: dict[str, str] = {}
+    for n in neighbors:
+        name = n.get("system_name") or n.get("chassis_id")
+        if name:
+            seen.setdefault(str(name), "")
+    for d in snmp:
+        for sn in d.get("neighbors") or []:
+            name = sn.get("remote_name") or sn.get("remote_chassis")
+            if name and {"bridge", "switch", "router"} & set(sn.get("capabilities") or []):
+                seen.setdefault(str(name), f"via {d.get('sys_name') or d.get('target')}")
+    return seen
+
+
 def rogue_checks(session: dict[str, Any], known: Known) -> list[dict[str, Any]]:
     """[{rule, severity, title, subject, detail}] — what this run saw that the baseline doesn't list."""
     out: list[dict[str, Any]] = []
@@ -373,19 +389,7 @@ def rogue_checks(session: dict[str, Any], known: Known) -> list[dict[str, Any]]:
                     str(r.get("router_mac", "")),
                 )
     if known.switches:
-        seen: dict[str, str] = {}
-        for n in session.get("neighbors") or []:
-            for key in (n.get("system_name"), n.get("chassis_id")):
-                if key:
-                    seen.setdefault(str(n.get("system_name") or n.get("chassis_id")), "")
-                    break
-        for d in session.get("snmp") or []:
-            for sn in d.get("neighbors") or []:
-                if {"bridge", "switch", "router"} & set(sn.get("capabilities") or []):
-                    seen.setdefault(
-                        str(sn.get("remote_name") or sn.get("remote_chassis")),
-                        f"via {d.get('sys_name') or d.get('target')}",
-                    )
+        seen = seen_switches(session.get("neighbors") or [], session.get("snmp") or [])
         names = {x.lower() for x in known.switches}
         for name, via in seen.items():
             if name and name.lower() not in names:

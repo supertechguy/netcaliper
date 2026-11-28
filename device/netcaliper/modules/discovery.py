@@ -92,6 +92,7 @@ class DiscoveryHosts(TestModule[HostsConfig]):
                 "subnet": scan.subnet,
                 "services": dict(services.most_common(30)),
                 "errors": scan.errors,
+                "neighbors": ctx.session["neighbors"][:16],  # LLDP/CDP heard here (baseline, rogue)
             },
         )
 

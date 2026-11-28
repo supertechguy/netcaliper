@@ -28,6 +28,8 @@
   {% endif %}
   {% if res.get("security.vuln") and res["security.vuln"].details.get("not_checked") %}
   <p class="warn small">Not checked against NVD: {{ res["security.vuln"].details.not_checked | join(", ") }}</p>{% endif %}
+  {% if res.get("security.vuln") and res["security.vuln"].details.get("no_version") %}
+  <p class="dim small">No precise version, so not looked up: {{ res["security.vuln"].details.no_version | join(", ") }}</p>{% endif %}
   {% if res.get("security.wifiposture") %}{% with posture = res["security.wifiposture"] %}{% include "partials/security_posture_table.html" %}{% endwith %}{% endif %}
   {% if res.get("security.rogue") and res["security.rogue"].details.get("rogues") %}
   <h3>Rogues</h3>
