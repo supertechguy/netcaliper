@@ -78,9 +78,10 @@ export async function handleConfig(req: Request, env: Env, dev: Device): Promise
   const version = await setting(env.DB, "config_version", "1");
   const etag = `"v${version}"`;
   if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: { etag } });
-  const [site, profiles] = await env.DB.batch([
+  const [site, profiles, policies] = await env.DB.batch([
     env.DB.prepare("SELECT id, name FROM sites WHERE id = ?").bind(dev.site_id ?? ""),
-    env.DB.prepare("SELECT body FROM profiles ORDER BY id"),
+    env.DB.prepare("SELECT body FROM profiles ORDER BY id LIMIT 200"),
+    env.DB.prepare("SELECT body FROM policies ORDER BY id LIMIT 100"),
   ]);
   return Response.json(
     {
@@ -88,6 +89,7 @@ export async function handleConfig(req: Request, env: Env, dev: Device): Promise
       device: { id: dev.id, name: dev.name },
       site: (site!.results[0] as { id: string; name: string } | undefined) ?? null,
       profiles: (profiles!.results as { body: string }[]).map((p) => JSON.parse(p.body)),
+      policies: (policies!.results as { body: string }[]).map((p) => JSON.parse(p.body)),
     },
     { headers: { etag } },
   );

@@ -85,7 +85,30 @@ const PREFERRED_COLS = {
   devices: ["target", "sys_name", "version", "credential", "sys_descr", "uptime_s", "default_community"],
   interfaces: ["name", "oper_up", "speed_mbps", "duplex", "in_util_pct", "out_util_pct", "errors_per_min", "fdb_macs", "alias"],
   problems: ["severity", "title", "subject", "rule"],
+  services: ["ip", "port", "proto", "service", "product", "tls", "cpe"],
+  cves: ["cve", "cvss", "kev", "where", "summary"],
+  segments: ["source", "probe", "expect", "reachable", "verdict", "detail"],
+  violations: ["severity", "title", "rule", "count", "subjects"],
+  ssids: ["grade", "ssid", "security", "bssids", "pmf", "reasons", "authorized"],
+  rogues: ["severity", "title", "subject", "detail"],
 };
+
+/** Spreadsheet-safe CSV (cells starting with = + - @ would be formulas). */
+function toCsv(rows, cols) {
+  const cell = (v) => {
+    let s = v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  return [cols.join(","), ...rows.map((r) => cols.map((c) => cell(r[c])).join(","))].join("\r\n") + "\r\n";
+}
+
+function download(name, text, type = "text/csv") {
+  const a = h("a", { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
 
 function objTable(rows, maxCols = 10, prefer = []) {
   maxCols = Math.max(maxCols, prefer.length);
@@ -269,7 +292,24 @@ VIEWS.run = async (_q, id) => {
           : null,
         Object.entries(res.details || {}).map(([k, v]) =>
           Array.isArray(v) && v.length && typeof v[0] === "object"
-            ? [h("h2.small", `${k} (${v.length})`), objTable(v, 10, PREFERRED_COLS[k])]
+            ? [
+                h(
+                  "h2.small",
+                  `${k} (${v.length}) `,
+                  h(
+                    "button.btn.alt.small",
+                    {
+                      onclick: () => {
+                        const cols = [...new Set([...(PREFERRED_COLS[k] || []), ...v.flatMap((r) => Object.keys(r))])];
+                        download(`netcaliper-${run.id.slice(0, 13)}-${res.module_id}-${k}.csv`, toCsv(v, cols));
+                      },
+                    },
+                    icon("save"),
+                    "CSV",
+                  ),
+                ),
+                objTable(v, 10, PREFERRED_COLS[k]),
+              ]
             : null,
         ),
         h("details", h("summary", "raw JSON"), h("pre", JSON.stringify(res, null, 2))),
@@ -455,6 +495,88 @@ VIEWS.profiles = async () => {
   ];
 };
 
+const POLICY_TEMPLATE = {
+  id: "site-rules",
+  name: "Site rules",
+  description: "Pushed to every device. Format: docs/POLICIES.md",
+  rules: [
+    {
+      id: "svc.snmp-exposed",
+      title: "SNMP reachable",
+      severity: "medium",
+      entity: "service",
+      when: { all: [{ field: "port", op: "eq", value: 161 }] },
+    },
+  ],
+  disable: [],
+  known: { ssids: { CorpNet: { ouis: ["00:00:5e"], min_security: "wpa2" } }, dhcp_servers: ["192.168.1.1"] },
+};
+
+VIEWS.policies = async () => {
+  const { policies } = await api("/policies");
+  const ta = h("textarea", { spellcheck: "false", "aria-label": "policy JSON" });
+  ta.value = JSON.stringify(POLICY_TEMPLATE, null, 2);
+  const save = async () => {
+    let p;
+    try {
+      p = JSON.parse(ta.value);
+    } catch (e) {
+      return toast(`not valid JSON: ${e.message}`, true);
+    }
+    await api(`/policies/${encodeURIComponent(p.id)}`, { method: "PUT", json: p });
+    toast(`saved ${p.id} — devices pick it up on their next config pull`);
+    route();
+  };
+  return [
+    h("h1", icon("policy"), "Policies"),
+    h(
+      "p.dim",
+      "Rules and the known-infrastructure baseline (your SSIDs/APs, DHCP servers, IPv6 routers, switches) pushed to every device. " +
+        "A rule with the id of a built-in rule replaces it; `disable` turns rules off. A device's own files still win. " +
+        "Devices re-check every rule and list the ones they skip on their Security → Policy screen.",
+    ),
+    policies.length
+      ? h(
+          "table",
+          h("thead", h("tr", ["Id", "Name", "Rules", "Disables", "Baseline", "Updated", ""].map((c) => h("th", c)))),
+          h(
+            "tbody",
+            policies.map((p) =>
+              h(
+                "tr",
+                h("td", p.id),
+                h("td", p.name),
+                h("td.dim", (p.rules || []).map((r) => r.id).join(", ") || "—"),
+                h("td.dim", (p.disable || []).join(", ") || "—"),
+                h("td.dim", p.known ? Object.entries(p.known).map(([k, v]) => `${k} ${Array.isArray(v) ? v.length : Object.keys(v).length}`).join(", ") : "—"),
+                h("td.dim", when(p.updated_at)),
+                h(
+                  "td",
+                  h("button.btn.alt.small", { onclick: () => { const { updated_at, ...x } = p; ta.value = JSON.stringify(x, null, 2); ta.focus(); } }, "edit"),
+                  " ",
+                  h(
+                    "button.btn.danger.small",
+                    {
+                      onclick: async () => {
+                        if (!confirm(`Delete policy ${p.id}?`)) return;
+                        await api(`/policies/${encodeURIComponent(p.id)}`, { method: "DELETE", json: {} });
+                        route();
+                      },
+                    },
+                    "delete",
+                  ),
+                ),
+              ),
+            ),
+          ),
+        )
+      : h("p.dim", "No cloud policies — devices use their built-in rules."),
+    h("h2", "Edit"),
+    ta,
+    h("p", h("button.btn", { onclick: save }, icon("save"), "Save policy")),
+  ];
+};
+
 VIEWS.settings = async () => {
   const s = await api("/settings");
   const field = (k, label) => h("label", label, h("input", { name: k, type: "number", min: 7, max: 3650, value: s[k] }));
@@ -487,6 +609,7 @@ const NAV = [
   ["findings", "security", "Findings"],
   ["enroll", "import", "Enroll"],
   ["profiles", "details", "Profiles"],
+  ["policies", "policy", "Policies"],
   ["sites", "airmapper", "Sites"],
   ["settings", "settings", "Settings"],
 ];

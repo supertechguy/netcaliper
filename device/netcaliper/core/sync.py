@@ -21,6 +21,7 @@ import json
 import logging
 import platform
 import random
+import re
 import socket
 import time
 from collections.abc import Callable
@@ -71,11 +72,13 @@ class CloudSync:
         allowed: bool = True,
         known_modules: Callable[[], set[str]] | None = None,
         platform_name: Callable[[], str] = platform_label,
+        policies_dir: Path | None = None,
     ) -> None:
         self.outbox = outbox
         self.secrets = secrets
         self.audit = audit
         self.profiles_dir = profiles_dir
+        self.policies_dir = policies_dir
         self.default_server = default_server
         self.allowed = allowed
         self.known_modules = known_modules
@@ -90,6 +93,8 @@ class CloudSync:
         self.site: str | None = None
         self.profile_ids: list[str] = []
         self.profiles_skipped: list[str] = []  # "id: reason" — shown in Settings
+        self.policy_ids: list[str] = []
+        self.policies_skipped: list[str] = []
         self._failures = 0
         self._etag: str | None = None
         self._next_pull = 0.0
@@ -128,6 +133,8 @@ class CloudSync:
             "backoff_s": round(wait),
             "profiles": self.profile_ids,
             "profiles_skipped": self.profiles_skipped,
+            "policies": self.policy_ids,
+            "policies_skipped": self.policies_skipped,
         }
 
     def wake(self) -> None:
@@ -249,6 +256,11 @@ class CloudSync:
         raw_profiles = body.get("profiles")
         profiles: list[Any] = raw_profiles if isinstance(raw_profiles, list) else []
         self.profile_ids, self.profiles_skipped = await asyncio.to_thread(self._write_profiles, profiles)
+        raw_policies = body.get("policies")
+        if self.policies_dir is not None and isinstance(raw_policies, list):  # absent = older server: keep
+            self.policy_ids, self.policies_skipped = await asyncio.to_thread(
+                self._write_policies, self.policies_dir, raw_policies
+            )
         self._etag = r.headers.get("etag")
         return True
 
@@ -279,6 +291,40 @@ class CloudSync:
             if f.name not in keep:
                 f.unlink()
         return sorted(k.removesuffix(".yaml") for k in keep), skipped
+
+    @staticmethod
+    def _write_policies(d: Path, policies: list[Any]) -> tuple[list[str], list[str]]:
+        """Dashboard policy documents → `cloud-policies/<id>.json`. A document that isn't a valid policy
+        file is skipped whole; single bad rules are kept on disk and reported by `load_policy`."""
+        from .policy import PolicyFile, Rule
+
+        d.mkdir(parents=True, exist_ok=True)
+        keep: set[str] = set()
+        skipped: list[str] = []
+        for raw in policies[:100]:
+            pid = raw.get("id") if isinstance(raw, dict) else None
+            if not isinstance(pid, str) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", pid):
+                skipped.append(f"{str(pid)[:40]}: invalid id")
+                continue
+            try:
+                pf = PolicyFile.model_validate(
+                    {k: raw.get(k) for k in ("rules", "known", "disable") if raw.get(k)}
+                )
+            except ValidationError as e:
+                skipped.append(f"{pid}: invalid ({str(e).splitlines()[0][:80]})")
+                continue
+            for r in pf.rules:
+                try:
+                    Rule.model_validate({**r, "source": "cloud"})
+                except ValidationError as e:
+                    skipped.append(f"{pid}#{r.get('id', '?')}: {str(e.errors()[0]['msg'])[:80]}")
+            name = f"{pid}.json"
+            (d / name).write_text(json.dumps(pf.model_dump(mode="json", exclude_none=True), indent=1))
+            keep.add(name)
+        for f in d.glob("*.json"):
+            if f.name not in keep:
+                f.unlink()
+        return sorted(k.removesuffix(".json") for k in keep), skipped
 
     # ------------------------------------------------------------------ transport
 

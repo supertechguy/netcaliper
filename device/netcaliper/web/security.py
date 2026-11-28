@@ -253,6 +253,8 @@ def install(
             pol = await _policy()
             data["policy"] = pol
             data["rule_counts"] = Counter(r.source for r in pol.rules)
+            sync = getattr(app.state, "sync", None)
+            data["cloud_skipped"] = [f"cloud/{x}" for x in (sync.policies_skipped if sync else [])]
             res = await latest_module("security.policy")
             data["violations"] = res.details.get("violations", []) if res else []
         elif tab == "rogues":

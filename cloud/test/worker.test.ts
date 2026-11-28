@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { checkProfile } from "../src/admin";
+import { checkPolicy, checkProfile } from "../src/admin";
 import type { Device } from "../src/device";
 import { retention } from "../src/retention";
 import { handleSync, MAX_STATEMENTS } from "../src/sync";
@@ -317,6 +317,52 @@ describe("config pull", () => {
     expect(checkProfile({ id: "X Y", name: "x", steps: [{ module: "a.b" }] })).toMatch(/^id/);
     expect(checkProfile({ id: "x", name: "x", steps: [] })).toMatch(/steps/);
     expect(checkProfile({ id: "x", name: "x", steps: [{ module: "wifi.scan" }] })).toBeNull();
+  });
+});
+
+describe("policies", () => {
+  const pol = {
+    id: "site-rules",
+    name: "Site",
+    rules: [{ id: "svc.snmp", title: "SNMP reachable", severity: "medium", entity: "service", when: { all: [{ field: "port", op: "eq", value: 161 }] } }],
+    disable: ["svc.ftp-cleartext"],
+    known: { dhcp_servers: ["192.168.1.1"] },
+  };
+
+  it("CRUD bumps the config version and the device gets them", async () => {
+    const site = (await (await admin("/api/v1/admin/sites", { method: "POST", json: { name: "HQ" } })).json()) as { id: string };
+    const { token } = await enroll("d", site.id);
+    const get = (etag?: string) =>
+      call("/api/v1/config", { headers: { authorization: `Bearer ${token}`, ...(etag ? { "if-none-match": etag } : {}) } });
+    const first = await get();
+    const etag = first.headers.get("etag")!;
+    expect(((await first.json()) as { policies: unknown[] }).policies).toEqual([]);
+    expect((await admin("/api/v1/admin/policies/site-rules", { method: "PUT", json: pol })).status).toBe(200);
+    const next = await get(etag);
+    expect(next.status).toBe(200);
+    const cfg = (await next.json()) as { policies: (typeof pol)[] };
+    expect(cfg.policies[0]!.rules[0]!.id).toBe("svc.snmp");
+    expect(cfg.policies[0]!.known).toEqual({ dhcp_servers: ["192.168.1.1"] });
+    const list = (await (await admin("/api/v1/admin/policies")).json()) as { policies: { id: string }[] };
+    expect(list.policies.map((p) => p.id)).toEqual(["site-rules"]);
+    expect((await admin("/api/v1/admin/policies/other", { method: "PUT", json: pol })).status).toBe(400);
+    expect((await admin("/api/v1/admin/policies/site-rules", { method: "DELETE", json: {} })).status).toBe(200);
+    expect((await admin("/api/v1/admin/policies/site-rules", { method: "DELETE", json: {} })).status).toBe(404);
+  });
+
+  it("checks structure and refuses credentials", () => {
+    expect(checkPolicy(pol)).toBeNull();
+    expect(checkPolicy({ id: "x", name: "x" })).toBeNull(); // baseline-only / empty is fine
+    const rule = pol.rules[0]!;
+    expect(checkPolicy({ ...pol, rules: [{ ...rule, severity: "loud" }] })).toMatch(/severity/);
+    expect(checkPolicy({ ...pol, rules: [{ ...rule, entity: "toaster" }] })).toMatch(/entity/);
+    expect(checkPolicy({ ...pol, rules: [{ ...rule, when: { all: [{ field: "__proto__", op: "eq" }] } }] })).toMatch(/field/);
+    expect(checkPolicy({ ...pol, rules: [{ ...rule, when: { all: [{ field: "port", op: "exec" }] } }] })).toMatch(/op/);
+    expect(checkPolicy({ ...pol, rules: [{ ...rule, when: { all: [{ field: "x", op: "regex", value: "a".repeat(201) }] } }] })).toMatch(/regex/);
+    expect(checkPolicy({ ...pol, rules: [{ ...rule, when: {} }] })).toMatch(/condition/);
+    expect(checkPolicy({ ...pol, disable: ["DROP TABLE"] })).toMatch(/disable/);
+    expect(checkPolicy({ ...pol, known: { ssids: { Corp: { psk: "hunter22" } } } })).toMatch(/credentials/);
+    expect(checkPolicy({ ...pol, known: { api_key: "k" } })).toMatch(/credentials/);
   });
 });
 

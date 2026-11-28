@@ -203,6 +203,7 @@ def create_app(
             allowed=settings.sync.enabled,
             known_modules=lambda: set(modules),
             platform_name=lambda: registry.inventory.platform.name,
+            policies_dir=settings.cloud_policies_dir,
         )
         sync_task = asyncio.create_task(cloud.run())
         await refresh_and_place()

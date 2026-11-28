@@ -3,7 +3,7 @@
   <p class="dim small">{{ policy.rules | length }} active rules:
     {% for src, n in rule_counts.items() %}{{ n }} {{ src }}{% if not loop.last %}, {% endif %}{% endfor %}.
     Sources (later wins by rule id): built-in → cloud (dashboard) → device → /etc/netcaliper/policies. Format: docs/POLICIES.md.</p>
-  {% if policy.skipped %}<div class="notice-warn"><p>Skipped (invalid):</p><ul class="small">{% for s in policy.skipped %}<li>{{ s }}</li>{% endfor %}</ul></div>{% endif %}
+  {% if policy.skipped or cloud_skipped %}<div class="notice-warn"><p>Skipped (invalid):</p><ul class="small">{% for s in cloud_skipped + policy.skipped %}<li>{{ s }}</li>{% endfor %}</ul></div>{% endif %}
   {% if violations %}<h3>Last run</h3>
   <table class="grid"><thead><tr><th>Severity</th><th>Rule</th><th>Count</th><th>Where</th></tr></thead><tbody>
     {% for v in violations %}<tr tabindex="0"><td><span class="sev sev-{{ v.severity }}">{{ v.severity | upper }}</span></td><td>{{ v.title }} <span class="dim small">{{ v.rule }}</span></td><td>{{ v.count }}</td><td class="small">{{ v.subjects }}</td></tr>{% endfor %}

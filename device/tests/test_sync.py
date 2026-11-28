@@ -35,6 +35,7 @@ class FakeCloud:
         self.status_override: int | None = None
         self.revoked = False
         self.profiles: list[dict[str, Any]] = []
+        self.policies: list[dict[str, Any]] | None = None
         self.version = 1
         self.requests: list[tuple[str, str, dict[str, str]]] = []
 
@@ -96,7 +97,8 @@ class FakeCloud:
                 return 304, None, {"etag": etag}
             return (
                 200,
-                {"version": self.version, "site": {"id": "s", "name": "HQ"}, "profiles": self.profiles},
+                {"version": self.version, "site": {"id": "s", "name": "HQ"}, "profiles": self.profiles}
+                | ({"policies": self.policies} if self.policies is not None else {}),
                 {"etag": etag},
             )
         return 404, {"error": "not found"}, {}
@@ -116,6 +118,7 @@ async def env(tmp_path: Path) -> AsyncIterator[dict[str, Any]]:
         tmp_path / "cloud-profiles",
         f"http://127.0.0.1:{port}",
         known_modules=lambda: {"wired.link", "net.dhcp", "wifi.scan"},
+        policies_dir=tmp_path / "cloud-policies",
     )
     try:
         yield {
@@ -239,6 +242,49 @@ async def test_config_pull_writes_valid_profiles(env: dict[str, Any]) -> None:
     cloud.profiles, cloud.version = [], 2
     assert await sync.pull_config() is True
     assert "branch" not in load_profiles(None, env["tmp"] / "cloud-profiles")
+
+
+async def test_config_pull_writes_cloud_policies(env: dict[str, Any]) -> None:
+    from netcaliper.core.policy import BUILTIN_POLICIES, load_policy
+
+    sync: CloudSync = env["sync"]
+    cloud: FakeCloud = env["cloud"]
+    d = env["tmp"] / "cloud-policies"
+    await sync.enroll("ABCDE-12345")
+    assert await sync.pull_config() is True and not d.exists()  # older server: no `policies` key
+    cloud.policies = [
+        {
+            "id": "site-rules",
+            "name": "Site",
+            "rules": [
+                {
+                    "id": "svc.no-snmp",
+                    "title": "SNMP exposed",
+                    "severity": "medium",
+                    "entity": "service",
+                    "when": {"all": [{"field": "port", "op": "eq", "value": 161}]},
+                },
+                {"id": "bad", "title": "x", "severity": "loud", "entity": "service", "when": {"all": []}},
+            ],
+            "disable": ["svc.ftp-cleartext"],
+            "known": {"dhcp_servers": ["192.168.1.1"]},
+        },
+        {"id": "../escape", "rules": []},
+        {"id": "notalist", "rules": "x"},
+    ]
+    cloud.version = 2
+    assert await sync.pull_config() is True
+    assert sync.policy_ids == ["site-rules"]
+    assert any(s.startswith("site-rules#bad") for s in sync.policies_skipped)
+    assert any("invalid id" in s for s in sync.policies_skipped)
+    assert any(s.startswith("notalist: invalid") for s in sync.policies_skipped)
+    assert sorted(p.name for p in d.iterdir()) == ["site-rules.json"]
+    pol = load_policy([(BUILTIN_POLICIES, "builtin"), (d, "cloud")])
+    ids = {r.id: r.source for r in pol.rules}
+    assert ids["svc.no-snmp"] == "cloud" and "svc.ftp-cleartext" not in ids
+    assert pol.known.dhcp_servers == ["192.168.1.1"]
+    cloud.policies, cloud.version = [], 3
+    assert await sync.pull_config() is True and list(d.iterdir()) == []
 
 
 async def test_unenroll_forgets_token(env: dict[str, Any]) -> None:

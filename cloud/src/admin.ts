@@ -255,6 +255,95 @@ admin.delete("/profiles/:id", async (c) => {
   return c.json({ ok: true });
 });
 
+// ---- policies (rules + known-infrastructure baseline; pushed via /api/v1/config). Format: docs/POLICIES.md.
+
+const RULE_ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/;
+const SEVERITIES = ["info", "low", "medium", "high", "critical"];
+const ENTITIES = ["host", "service", "cve", "bss", "ssid", "segment"];
+const OPS = ["eq", "ne", "in", "not_in", "contains", "not_contains", "regex", "lt", "gt", "exists", "missing"];
+const FIELD_RE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){0,3}$/;
+const CRED_RE = /"(password|passphrase|private_key_password|psk|community|auth_password|priv_password|credentials|api_key|token|secret)"\s*:/i;
+
+function checkConds(v: unknown, where: string): string | null {
+  if (v === undefined) return null;
+  if (!Array.isArray(v) || v.length > 12) return `${where}: a list of up to 12 conditions`;
+  for (const c of v) {
+    if (!c || typeof c !== "object") return `${where}: each condition is an object`;
+    const x = c as Record<string, unknown>;
+    if (typeof x.field !== "string" || !FIELD_RE.test(x.field)) return `${where}: bad field`;
+    if (typeof x.op !== "string" || !OPS.includes(x.op)) return `${where}: op must be one of ${OPS.join(", ")}`;
+    if (x.op === "regex" && (typeof x.value !== "string" || x.value.length > 200)) return `${where}: regex up to 200 chars`;
+  }
+  return null;
+}
+
+/** Structural check; the device re-validates every rule with the real model and skips what it can't use. */
+export function checkPolicy(p: unknown): string | null {
+  if (!p || typeof p !== "object") return "policy must be an object";
+  const x = p as Record<string, unknown>;
+  if (typeof x.id !== "string" || !ID_RE.test(x.id)) return "id: lowercase letters, digits, . _ - (max 64)";
+  if (typeof x.name !== "string" || !x.name.trim() || x.name.length > 80) return "name required (max 80)";
+  if (x.rules !== undefined && (!Array.isArray(x.rules) || x.rules.length > 200)) return "rules: up to 200";
+  for (const r of (x.rules as unknown[] | undefined) ?? []) {
+    if (!r || typeof r !== "object") return "each rule must be an object";
+    const rr = r as Record<string, unknown>;
+    const id = typeof rr.id === "string" ? rr.id : "?";
+    if (!RULE_ID_RE.test(id)) return `rule ${id}: id invalid`;
+    if (typeof rr.title !== "string" || !rr.title.trim() || rr.title.length > 120) return `rule ${id}: title required (max 120)`;
+    if (typeof rr.severity !== "string" || !SEVERITIES.includes(rr.severity)) return `rule ${id}: severity ${SEVERITIES.join("/")}`;
+    if (typeof rr.entity !== "string" || !ENTITIES.includes(rr.entity)) return `rule ${id}: entity ${ENTITIES.join("/")}`;
+    const w = rr.when as Record<string, unknown> | undefined;
+    if (!w || typeof w !== "object") return `rule ${id}: when {all/any} required`;
+    const e = checkConds(w.all, `rule ${id} when.all`) ?? checkConds(w.any, `rule ${id} when.any`);
+    if (e) return e;
+    if (!(Array.isArray(w.all) && w.all.length) && !(Array.isArray(w.any) && w.any.length)) return `rule ${id}: needs a condition`;
+  }
+  if (x.disable !== undefined && (!Array.isArray(x.disable) || x.disable.some((d) => typeof d !== "string" || !RULE_ID_RE.test(d))))
+    return "disable: a list of rule ids";
+  if (x.known !== undefined && (typeof x.known !== "object" || x.known === null || Array.isArray(x.known))) return "known must be an object";
+  if (CRED_RE.test(JSON.stringify([x.rules, x.known]))) return "credentials can't be stored in cloud policies";
+  return null;
+}
+
+admin.get("/policies", async (c) => {
+  const r = await c.env.DB.prepare("SELECT body, updated_at FROM policies ORDER BY id LIMIT 100").all<{
+    body: string;
+    updated_at: string;
+  }>();
+  return c.json({ policies: r.results.map((p) => ({ ...parse(p.body, {}), updated_at: p.updated_at })) });
+});
+
+admin.put("/policies/:id", async (c) => {
+  const b = await jsonBody(c.req.raw);
+  if (b.id !== c.req.param("id")) throw new HttpError(400, "id in path and body differ");
+  const err = checkPolicy(b);
+  if (err) throw new HttpError(400, err);
+  const body = {
+    id: b.id,
+    name: b.name,
+    description: typeof b.description === "string" ? b.description.slice(0, 500) : "",
+    rules: b.rules ?? [],
+    disable: b.disable ?? [],
+    ...(b.known ? { known: b.known } : {}),
+  };
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      "INSERT INTO policies(id, body, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET body = ?2, updated_at = ?3",
+    ).bind(body.id, JSON.stringify(body), nowIso()),
+    bumpConfig(c.env.DB),
+  ]);
+  return c.json(body);
+});
+
+admin.delete("/policies/:id", async (c) => {
+  const [r] = await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM policies WHERE id = ?").bind(c.req.param("id")),
+    bumpConfig(c.env.DB),
+  ]);
+  if (!r!.meta.changes) throw new HttpError(404, "no such policy");
+  return c.json({ ok: true });
+});
+
 // ---- settings (retention)
 
 const TUNABLE = ["retention_result_days", "retention_finding_days", "retention_usage_days"] as const;
