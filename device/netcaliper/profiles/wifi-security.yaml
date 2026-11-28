@@ -1,0 +1,10 @@
+# Built-in Wi-Fi security profile: posture grades, policy rules and rogue APs from a scan. Passive.
+id: wifi-security
+name: Wi-Fi security
+description: Scan every radio, grade each network's security, apply policy rules, compare with the baseline.
+interface: test-wifi
+steps:
+  - module: wifi.scan
+  - module: security.wifiposture
+  - module: security.policy
+  - module: security.rogue

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from ..core.cve import CveLookup
 from ..core.engagement import ScopeGuard
 from ..core.oui import OuiDb
+from ..core.policy import Policy
 from ..core.records import Finding, Status
 from ..drivers.base import Capability
 from ..drivers.registry import HardwareRegistry
@@ -77,6 +78,7 @@ class RunContext:
     radios: dict[str, str] = field(default_factory=dict)  # role ("test-wifi", "monitor") -> ifname
     oui: OuiDb | None = None  # vendor lookup (core only)
     cve: CveLookup | None = None  # NVD/KEV enrichment (core only; None when disabled in Settings)
+    policy: Policy | None = None  # merged rules + baseline (core only; built-ins when None)
 
 
 C = TypeVar("C", bound=ModuleConfig)

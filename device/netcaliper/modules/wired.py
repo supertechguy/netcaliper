@@ -106,6 +106,7 @@ class SwitchInfo(TestModule[SwitchConfig]):
     async def run(self, ctx: RunContext, cfg: SwitchConfig) -> ModuleResult:
         net, ifname = self.net(ctx)
         neighbors = await net.listen_neighbors(ifname, cfg.listen_s)
+        ctx.session.setdefault("neighbors", [n.model_dump(mode="json") for n in neighbors])
         if not neighbors:
             return ModuleResult(
                 status="fail" if cfg.require else "pass",
@@ -421,6 +422,7 @@ class WiredIpv6(TestModule[Ipv6Config]):
     async def run(self, ctx: RunContext, cfg: Ipv6Config) -> ModuleResult:
         net, ifname = self.net(ctx)
         ras = await net.router_solicit(ifname, cfg.timeout_s)
+        ctx.session["ras"] = [r.model_dump(mode="json") for r in ras]  # for security.rogue
         d6 = await net.dhcp6(ifname, cfg.timeout_s) if any(r.managed or r.other for r in ras) else None
         # Rogue-RA risk = more than one *default* router (lifetime > 0). Lifetime-0 advertisers only
         # announce prefixes/routes — e.g. Thread/Matter border routers (HomePod, Nest) — and are normal.

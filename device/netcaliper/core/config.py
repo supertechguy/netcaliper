@@ -66,6 +66,25 @@ class Settings(BaseModel):
         return self.data_dir / "cloud-profiles"
 
     @property
+    def cloud_policies_dir(self) -> Path:
+        return self.data_dir / "cloud-policies"
+
+    @property
+    def local_policies_dir(self) -> Path:
+        return self.data_dir / "policies"  # written by the device (e.g. the "Trust current" baseline)
+
+    def policy_dirs(self) -> list[tuple[Path, str]]:
+        """Policy sources in increasing precedence (see core/policy.py)."""
+        from .policy import BUILTIN_POLICIES
+
+        return [
+            (BUILTIN_POLICIES, "builtin"),
+            (self.cloud_policies_dir, "cloud"),
+            (self.local_policies_dir, "device"),
+            (self.config_dir / "policies", "local"),
+        ]
+
+    @property
     def oui_path(self) -> Path:
         return self.data_dir / "oui.sqlite"
 

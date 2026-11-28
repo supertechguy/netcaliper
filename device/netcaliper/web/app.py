@@ -30,6 +30,7 @@ from ..core.https import request as https_request
 from ..core.ids import utcnow
 from ..core.oui import OuiDb
 from ..core.outbox import Outbox
+from ..core.policy import load_policy
 from ..core.repo import Repository
 from ..core.rpc import RpcClient
 from ..core.secrets import SecretStore
@@ -179,6 +180,7 @@ def create_app(
             guard_factory=engagements.guard,
             oui=OuiDb(settings.oui_path),
             cve=cve_lookup,
+            policy=lambda: asyncio.to_thread(load_policy, settings.policy_dirs()),
         )
         if app.state.plane is None and real:
             app.state.plane = TestPlane(RpcClient(settings.helper_socket), settings.test_netns, AuditLog(db))

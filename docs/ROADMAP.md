@@ -39,6 +39,9 @@
 | 2026-11-28 | NSE by explicit allowlist (`safe`/`version` scripts; a test checks the installed `script.db` and forbids brute/dos/exploit/intrusive/fuzzer/malware/external). `ssl-enum-ciphers` and `sslv2-drown` are *intrusive* so they're out; TLS versions come from our own four-handshake probe instead. `ftp-anon` is the one script that logs in (anonymously, once) |
 | 2026-11-28 | CVE enrichment in core over mgmt: NIST NVD API 2.0 (`virtualMatchString` per versioned CPE, 7-day SQLite cache, paced 6.5 s / 0.7 s with an optional key) + CISA KEV (daily). Only CPE strings leave the device; on/off + key in Settings (local secret store). Offline → "not checked", never "no CVEs". Mock mode uses canned data and never contacts NIST |
 | 2026-11-28 | Raw nmap XML is a local artifact (`artifacts/<run>/nmap.xml.gz`, gzipped, ≤ 8 MiB); results carry the parsed hosts/services (script output ≤ 512 chars, details ≤ 400 kB) and `artifacts` lists only name/size/sha256 |
+| 2026-11-28 | Policy engine: YAML/JSON rules (`id, title, severity, entity, when{all,any}`) over host/service/cve/bss/ssid/segment entities with a fixed operator set (no code, regex ≤ 200 chars); sources builtin → cloud → device → /etc, later wins by rule id; `disable:` switches rules off; invalid files/rules are skipped and listed. Built-ins don't repeat findings other modules already make (Wi-Fi open/WEP/TKIP/WPS, CVEs, segmentation) |
+| 2026-11-28 | Rogue baseline (`known:` SSIDs → BSSIDs/OUIs + minimum security, DHCP servers, IPv6 routers, switches) lives in policy files and is merged across sources; no baseline → rogue check skipped, never "all clear" |
+| 2026-11-28 | Segmentation (ACTIVE): sources = native port / tagged VLAN / saved Wi-Fi network; each gets its own address and /32 routes to just the probe targets (the netns default route is never touched) and every probe socket is bound to the source interface. A TCP RST counts as not reachable. Only probe targets need engagement scope |
 | 2026-11-28 | SNMP credentials local only (`secrets.json`, ≤ 8, tried in order); results record only the label that answered |
 
 ## Phases
@@ -51,7 +54,7 @@
 | 3 | Wi-Fi core | multi-radio scan, IE decoding, channel/interference analysis, connection test (PSK + EAP), roaming, client discovery (monitor), locate | done (uConsole: scan on both radios, PSK/SAE connect + DHCP vs a lab AP, monitor + locate on the MT7610U; hwsim netns test incl. roaming; EAP verified by config tests only) |
 | 4 | Cloud sync v1 | Worker + D1 + migrations + Actions deploy, enroll, sync, config pull, Access JWT check, usage meter + back-off, retention cron, basic dashboard | done (deployed 2026-11-28 to netcaliper.supertechguy.net behind Access; uConsole enrolled and syncing; findings show the SSID/BSSID they refer to) |
 | 5 | Discovery | ARP/ICMP/mDNS/SSDP/NetBIOS/LLDP, SNMP v1/2c/3, OUI DB, classification, topology, problem detection | done (uConsole on a real /24: ~62 hosts named, vendored and placed on switch ports, LLDP to the gateway, SNMP v2c poll of the core switch under an engagement, inferred FDB link in the topology, synced to the cloud; netns test as root for mDNS/SSDP/NBNS/SNMP v2c+v3 and agent scope refusals. SNMP v3 against a real agent and the problem rules verified on mock/netns only) |
-| 6 | Security | engagements + audit UI, scope guard, nmap + NSE + CVE enrichment, policy engine, rogue detection, wireless posture, segmentation, inventory export | in progress (nmap + CVE enrichment built on mock) |
+| 6 | Security | engagements + audit UI, scope guard, nmap + NSE + CVE enrichment, policy engine, rogue detection, wireless posture, segmentation, inventory export | in progress (nmap, CVE enrichment, policy, rogue, posture and segmentation built on mock; UI and cloud next) |
 | 7 | AirMapper | floor plans, walk-and-click survey (passive/active), heatmaps, survey sync + dashboard viewer | planned |
 | 8 | RF & BLE | BLE discovery/locate, nRF24 2.4 GHz sweep + MouseJack detection, rtl_433 inventory, rtl_power sweeps | planned |
 | 9 | Perf, capture, reports | iperf3 + reflector/peer mode, path analysis, packet capture, HTML/PDF reports (device + cloud share links) | planned |
@@ -118,10 +121,10 @@
 | nmap host/port/service/OS + NSE | C | `security.nmap` | any test iface | 6 | built (mock) |
 | Vulnerability assessment (NSE + CPE→CVE enrichment) | C | `security.vuln` | — | 6 | built (mock) |
 | Greenbone/OpenVAS on device | C | — | — | — | won't do (too heavy for CM4; GVM report import maybe later) |
-| Policy engine → findings | C | `security.policy` | — | 6 | planned |
-| Rogue detection: APs, evil twins, DHCP, unknown switches | C | `security.rogue` | radio / wired | 6 | planned |
-| Wireless security posture report | C | `security.wifiposture` | any radio | 6 | planned |
-| Segmentation testing (per VLAN/SSID allow/deny matrix) | C | `security.segmentation` | test iface | 6 | planned |
+| Policy engine → findings | C | `security.policy` | — | 6 | built (mock) |
+| Rogue detection: APs, evil twins, DHCP, unknown switches | C | `security.rogue` | radio / wired | 6 | built (mock) |
+| Wireless security posture report | C | `security.wifiposture` | any radio | 6 | built (mock) |
+| Segmentation testing (per VLAN/SSID allow/deny matrix) | C | `security.segmentation` | test iface | 6 | built (mock) |
 | Edge inventory export CSV/JSON | C | `security.inventory` | — | 6 | planned |
 | MouseJack-vulnerable HID detection (detect only) | X | `rf.mousejack` | nRF24LU1+ (RFStorm fw) | 8 | planned |
 | Sub-GHz IoT inventory (rtl_433) | X | `rf.ism433` | RTL-SDR | 8 | planned |

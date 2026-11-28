@@ -1,0 +1,98 @@
+# Built-in policy rules (docs/POLICIES.md). Override a rule by defining the same id in a dashboard
+# or local policy file; switch one off with `disable: [rule-id]`.
+# Wi-Fi open/WEP/TKIP/WPS, CVEs and segmentation already produce their own findings in their
+# modules, so they aren't repeated here.
+rules:
+  # ---- services (security.nmap; "standard" finds versions/TLS, "deep" adds the safe NSE scripts)
+  - id: svc.telnet
+    title: Telnet is open (logins travel in cleartext)
+    severity: medium
+    entity: service
+    when: {any: [{field: service, op: eq, value: telnet}, {field: port, op: eq, value: 23}]}
+  - id: svc.ftp-cleartext
+    title: FTP without TLS is open
+    severity: low
+    entity: service
+    when: {all: [{field: service, op: eq, value: ftp}, {field: tunnel, op: ne, value: ssl}]}
+  - id: svc.ftp-anonymous
+    title: Anonymous FTP login allowed
+    severity: medium
+    entity: service
+    when: {all: [{field: ftp_anonymous, op: eq, value: true}]}
+  - id: svc.tls-legacy
+    title: Service accepts TLS 1.0 or 1.1
+    severity: medium
+    entity: service
+    when: {any: [{field: tls_versions, op: contains, value: TLSv1.0}, {field: tls_versions, op: contains, value: TLSv1.1}]}
+  - id: svc.sslv2
+    title: Service accepts SSLv2
+    severity: high
+    entity: service
+    when: {all: [{field: sslv2, op: eq, value: true}]}
+  - id: svc.cert-expired
+    title: TLS certificate has expired
+    severity: medium
+    entity: service
+    when: {all: [{field: cert_expired, op: eq, value: true}]}
+  - id: svc.cert-self-signed
+    title: Self-signed TLS certificate
+    severity: low
+    entity: service
+    when: {all: [{field: cert_self_signed, op: eq, value: true}]}
+  - id: svc.cert-weak-key
+    title: TLS certificate key shorter than 2048 bits
+    severity: medium
+    entity: service
+    when: {all: [{field: cert_key_bits, op: lt, value: 2048}]}
+  - id: svc.heartbleed
+    title: Heartbleed (OpenSSL memory disclosure)
+    severity: critical
+    entity: service
+    when: {all: [{field: ssl_heartbleed, op: eq, value: true}]}
+  - id: svc.poodle
+    title: SSLv3 POODLE
+    severity: medium
+    entity: service
+    when: {all: [{field: ssl_poodle, op: eq, value: true}]}
+  - id: svc.weak-dh
+    title: Weak Diffie-Hellman parameters (Logjam)
+    severity: medium
+    entity: service
+    when: {all: [{field: ssl_dh_params, op: eq, value: true}]}
+  - id: svc.ssh-weak-algos
+    title: SSH offers weak algorithms
+    severity: low
+    entity: service
+    when: {all: [{field: ssh_weak_algos, op: exists}]}
+  - id: svc.rdp-no-nla
+    title: RDP without Network Level Authentication
+    severity: medium
+    entity: service
+    when: {all: [{field: service, op: eq, value: ms-wbt-server}, {field: rdp_nla, op: eq, value: false}]}
+  # ---- hosts
+  - id: host.smb1
+    title: SMBv1 enabled
+    severity: high
+    entity: host
+    when: {all: [{field: smb1, op: eq, value: true}]}
+  - id: host.smb-signing
+    title: SMB signing not required
+    severity: medium
+    entity: host
+    when: {all: [{field: smb_signing_required, op: eq, value: false}]}
+  - id: host.ms17-010
+    title: MS17-010 (EternalBlue) vulnerable
+    severity: critical
+    entity: host
+    when: {all: [{field: smb_vuln_ms17_010, op: eq, value: true}]}
+  # ---- Wi-Fi (security.wifiposture / wifi.scan)
+  - id: bss.no-pmf
+    title: Authorized network without protected management frames
+    severity: low
+    entity: bss
+    when: {all: [{field: authorized, op: eq, value: true}, {field: pmf, op: eq, value: "no"}, {field: security, op: regex, value: "WPA2|WPA3"}]}
+  - id: ssid.weak-grade
+    title: Authorized network graded D or F
+    severity: medium
+    entity: ssid
+    when: {all: [{field: authorized, op: eq, value: true}, {field: grade, op: in, value: [D, F]}]}

@@ -1,0 +1,20 @@
+# Built-in Security profile. Copy to /etc/netcaliper/profiles/<id>.yaml to customise.
+# security.nmap is ACTIVE: it runs only inside an active engagement that covers its targets
+# (Security → Engagement); otherwise it is skipped. With no targets it scans the attached subnet
+# (≤ /22). security.vuln sends only CPE strings (software names/versions) to NIST NVD; switch it
+# off in Settings → Security.
+id: security
+name: Security scan
+description: Hosts, port/service scan (engagement), CVEs, inventory, policy rules and rogue checks.
+steps:
+  - module: wired.link
+  - module: wired.dhcp
+  - module: wired.ipv6
+  - module: discovery.hosts
+    config: {lldp_s: 35}
+  - module: security.nmap
+    config: {preset: standard, auto_targets: true}
+  - module: security.vuln
+  - module: discovery.inventory
+  - module: security.policy
+  - module: security.rogue

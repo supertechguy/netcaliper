@@ -235,6 +235,7 @@ class DiscoveryInventory(TestModule[InventoryConfig]):
         macs = {h.mac for h in scan.hosts if h.mac} | {a["mac"] for d in devs for a in d.arp}
         vendors = await ctx.oui.lookup(macs) if ctx.oui else {}
         inv = build_inventory(scan.hosts, vendors, devs, neighbors, lease)
+        ctx.session["inventory"] = [h.model_dump(mode="json") for h in inv]  # for security.policy
         topo = topology(devs, neighbors, inv, neighbors[0].port_id if neighbors else None)
         probs = problems(scan.duplicates, devs, neighbors, link, cfg)
         findings = _findings(probs)

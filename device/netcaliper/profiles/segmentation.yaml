@@ -1,0 +1,10 @@
+# Built-in segmentation test. ACTIVE: needs an engagement covering every probe target. The matrix
+# (sources × probes with allow/deny expectations) is edited on Security → Segmentation and stored on
+# this device; a profile may also carry it in the step's config.
+id: segmentation
+name: Segmentation
+description: Can each VLAN / the Wi-Fi network reach what it should — and nothing it shouldn't?
+steps:
+  - module: wired.link
+  - module: wired.dhcp
+  - module: security.segmentation
