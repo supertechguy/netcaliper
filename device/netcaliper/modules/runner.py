@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 from datetime import timedelta
 from typing import Any
 
@@ -158,7 +160,18 @@ class ModuleRunner:
     async def _finish(
         self, ctx: RunContext, step: ModuleStep, version: str, started: Any, r: ModuleResult
     ) -> TestResult:
+        refs = []
+        if self.repo is not None:
+            for name, b64 in r.artifacts.items():
+                try:
+                    data = base64.b64decode(b64, validate=True)
+                except (ValueError, binascii.Error):
+                    continue
+                ref = await self.repo.add_artifact(ctx.run_id, name, data)
+                if ref is not None:
+                    refs.append(ref)
         tr = TestResult(
+            artifacts=refs,
             run_id=ctx.run_id,
             module_id=step.module,
             module_version=version,

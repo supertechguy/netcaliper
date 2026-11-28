@@ -11,7 +11,7 @@ import asyncio
 import itertools
 import random
 
-from . import disc_mock
+from . import disc_mock, sec_mock
 from .base import (
     ArpResult,
     CableResult,
@@ -26,12 +26,15 @@ from .base import (
     LinkStatus,
     Neighbor,
     PingResult,
+    ReachProbe,
+    ReachResult,
     RouterAdvert,
     SnmpDevice,
     SnmpPollConfig,
     TlsFiles,
 )
 from .disc_mock import MockSnmp
+from .nmap import NmapOptions, NmapScan
 from .snmp import Credentials
 from .wifi_mock import MockAp, WifiMock
 
@@ -60,6 +63,7 @@ class MockNet(WifiMock):
         port_errors: bool = False,  # SNMP: an access port accumulating input errors
         duplex_mismatch: bool = False,  # CDP says half duplex while our link is full; SNMP port half
         snmp_v3_only: bool = False,  # SNMP agents ignore the v2c community
+        seg_leak: bool = False,  # segmentation: the guest VLAN reaches the NAS's SMB port
     ) -> None:
         self.rnd = random.Random(seed)  # noqa: S311 - simulation, not crypto
         self.rogue_dhcp, self.no_dhcp, self.dead_gateway, self.dns_fail = (
@@ -80,6 +84,8 @@ class MockNet(WifiMock):
         self.vlans: set[str] = set()
         self.applied: dict[str, Lease] = {}
         self.dup_ip, self.duplex_mismatch = dup_ip, duplex_mismatch
+        self.seg_leak = seg_leak
+        self.sources: dict[str, str] = {}  # ifname -> source IP (segmentation)
         self.snmp = MockSnmp(port_errors=port_errors, duplex_mismatch=duplex_mismatch, v3_only=snmp_v3_only)
 
     def _ms(self, lo: float, hi: float) -> float:
@@ -117,6 +123,8 @@ class MockNet(WifiMock):
         await self._wait()
         if self.no_dhcp:
             raise TimeoutError(f"no DHCPOFFER within {timeout_s:.0f} s")
+        if ifname in self.vlans:  # a tagged sub-interface gets that VLAN's own subnet
+            return sec_mock.vlan_lease(int(ifname.rsplit(".", 1)[1]))
         offers = [
             DhcpOffer(
                 server_id="192.168.1.1",
@@ -356,3 +364,17 @@ class MockNet(WifiMock):
         self, ifname: str, targets: list[str], creds: list[Credentials], nets: list[str], cfg: SnmpPollConfig
     ) -> list[SnmpDevice]:
         return await self.snmp.poll(targets, creds, nets, cfg)
+
+    async def nmap(
+        self, ifname: str, targets: list[str], opts: NmapOptions, timeout_s: float
+    ) -> tuple[NmapScan, bytes]:
+        await self._wait()
+        return sec_mock.scan(targets, opts)
+
+    async def source_add(self, ifname: str, lease: Lease, targets: list[str]) -> None:
+        self.sources[ifname] = lease.ip
+
+    async def reach(
+        self, ifname: str, src_ip: str, probes: list[ReachProbe], timeout_s: float = 3.0
+    ) -> list[ReachResult]:
+        return [sec_mock.reachable(src_ip, p, self.seg_leak) for p in probes]

@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from . import app, discovery, dot1x, hostscan, ip4, ipv6, link, snmp, snmpmib
+from . import app, discovery, dot1x, hostscan, ip4, ipv6, link, nmap, reach, snmp, snmpmib, tlsprobe
 from . import dhcp as dhcp4
 from .base import (
     ArpResult,
@@ -18,6 +18,8 @@ from .base import (
     LinkStatus,
     Neighbor,
     PingResult,
+    ReachProbe,
+    ReachResult,
     RouterAdvert,
     SnmpDevice,
     SnmpPollConfig,
@@ -126,3 +128,29 @@ class RealNet(WifiReal):
             return await snmp.udp_transport(target, nets, ifname)
 
         return await snmpmib.poll_all(targets, creds, make, cfg)
+
+    async def nmap(
+        self, ifname: str, targets: list[str], opts: nmap.NmapOptions, timeout_s: float
+    ) -> tuple[nmap.NmapScan, bytes]:
+        scan, xml = await nmap.run(opts, targets, ifname, timeout_s)
+        if opts.preset in ("standard", "deep"):  # which TLS versions each TLS service accepts
+            eps = [
+                (h.ip, p.port)
+                for h in scan.hosts
+                for p in h.ports
+                if p.tunnel == "ssl" or p.service in ("https", "ssl")
+            ]
+            found = await tlsprobe.probe_many(eps)
+            for h in scan.hosts:
+                for p in h.ports:
+                    if (h.ip, p.port) in found:
+                        p.facts["tls_versions"] = found[(h.ip, p.port)]
+        return scan, xml
+
+    async def source_add(self, ifname: str, lease: Lease, targets: list[str]) -> None:
+        await reach.source_add(ifname, lease, targets)
+
+    async def reach(
+        self, ifname: str, src_ip: str, probes: list[ReachProbe], timeout_s: float = 3.0
+    ) -> list[ReachResult]:
+        return await reach.reach(ifname, src_ip, probes, timeout_s)

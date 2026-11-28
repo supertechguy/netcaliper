@@ -12,6 +12,7 @@ from typing import Any, ClassVar, Generic, Literal, Protocol, TypeVar
 
 from pydantic import BaseModel, Field
 
+from ..core.cve import CveLookup
 from ..core.engagement import ScopeGuard
 from ..core.oui import OuiDb
 from ..core.records import Finding, Status
@@ -44,6 +45,8 @@ class ModuleResult(BaseModel):
     metrics: dict[str, float | int | str | bool | None] = Field(default_factory=dict)
     details: dict[str, Any] = Field(default_factory=dict)
     findings: list[Finding] = Field(default_factory=list)
+    # name -> base64 bytes; the runner stores them under artifacts/<run>/ (local only, never synced)
+    artifacts: dict[str, str] = Field(default_factory=dict, repr=False)
 
 
 ProgressFn = Callable[[float, str, dict[str, Any] | None], Awaitable[None]]
@@ -73,6 +76,7 @@ class RunContext:
     agent: Caller | None = None  # set in core when test-ns modules must run in the agent
     radios: dict[str, str] = field(default_factory=dict)  # role ("test-wifi", "monitor") -> ifname
     oui: OuiDb | None = None  # vendor lookup (core only)
+    cve: CveLookup | None = None  # NVD/KEV enrichment (core only; None when disabled in Settings)
 
 
 C = TypeVar("C", bound=ModuleConfig)

@@ -21,6 +21,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, Field, ValidationError
 
+from ..core.cve import CveLookup
 from ..core.engagement import ScopeGuard
 from ..core.ids import new_id, utcnow
 from ..core.oui import OuiDb
@@ -112,6 +113,7 @@ class AutoTest:
         test_netns: str | None = None,
         guard_factory: Callable[[], Awaitable[ScopeGuard]] | None = None,  # e.g. EngagementStore.guard
         oui: OuiDb | None = None,
+        cve: Callable[[], CveLookup | None] | None = None,  # built per run (settings may change)
         clock_synced: Callable[[], bool] = lambda: False,
         resolve: Callable[[ModuleStep], ModuleStep] = lambda s: s,  # e.g. inject local secrets
     ) -> None:
@@ -119,6 +121,7 @@ class AutoTest:
         self.net, self.agent, self.test_netns = net, agent, test_netns
         self.guard_factory, self.clock_synced, self.resolve = guard_factory, clock_synced, resolve
         self.oui = oui
+        self.cve = cve
         self.current: RunState | None = None
         self.history: dict[str, RunState] = {}  # this boot's runs, newest last
         self._task: asyncio.Task[RunState] | None = None
@@ -200,6 +203,7 @@ class AutoTest:
             hardware=self.registry,
             guard=await self.guard_factory() if self.guard_factory else ScopeGuard(None),
             oui=self.oui,
+            cve=self.cve() if self.cve else None,
             net=self.net,
             ifname=ifname,
             agent=self.agent,

@@ -3,17 +3,48 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
+import re
+from pathlib import Path
 from typing import Any
 
 from .db import Database
+from .ids import new_id, utcnow
 from .outbox import enqueue
-from .records import Finding, Record, TestResult, TestRun
+from .records import ArtifactRef, Finding, Record, TestResult, TestRun
+
+MAX_ARTIFACT = 8 * 1024 * 1024
 
 
 class Repository:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, artifacts_dir: Path | None = None) -> None:
         self.db = db
+        self.artifacts_dir = artifacts_dir
+
+    async def add_artifact(self, run_id: str, name: str, data: bytes) -> ArtifactRef | None:
+        """Store a raw artifact locally (only its name/size/hash are ever synced)."""
+        if self.artifacts_dir is None or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name) or ".." in name:
+            return None
+        if len(data) > MAX_ARTIFACT or not re.fullmatch(r"[0-9a-f-]{36}", run_id):
+            return None
+        path = self.artifacts_dir / run_id / name
+        await asyncio.to_thread(_write, path, data)
+        ref = ArtifactRef(name=name, size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        await self.db.conn.execute(
+            "INSERT INTO artifacts(id, run_id, name, path, size, sha256, created_at) VALUES (?,?,?,?,?,?,?)",
+            (new_id(), run_id, name, str(path), ref.size, ref.sha256, utcnow().isoformat()),
+        )
+        await self.db.conn.commit()
+        return ref
+
+    async def artifact_path(self, run_id: str, name: str) -> Path | None:
+        cur = await self.db.conn.execute(
+            "SELECT path FROM artifacts WHERE run_id = ? AND name = ?", (run_id, name)
+        )
+        row = await cur.fetchone()
+        return Path(row[0]) if row else None
 
     async def save(self, record: Record) -> None:
         conn = self.db.conn
@@ -108,3 +139,10 @@ def _run(r: Any) -> TestRun:
         clock_synced=bool(r[6]),
         summary=json.loads(r[7] or "{}"),
     )
+
+
+def _write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)

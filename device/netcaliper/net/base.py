@@ -15,6 +15,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
+from .nmap import NmapOptions, NmapScan
 from .snmp import Credentials
 
 
@@ -276,6 +277,21 @@ class SnmpPollConfig(BaseModel):
     concurrency: int = 4
 
 
+class ReachProbe(BaseModel):
+    """One segmentation probe: TCP connect to target:port, or ICMP echo when port is None."""
+
+    target: str
+    port: int | None = Field(None, ge=1, le=65535)
+
+
+class ReachResult(BaseModel):
+    target: str
+    port: int | None = None
+    reachable: bool
+    ms: float | None = None
+    detail: str = ""  # "refused" (reachable: something answered), "timeout", "unreachable", …
+
+
 class TestNet(Protocol):
     """Implemented by RealNet (agent) and MockNet. See module docstring."""
 
@@ -319,3 +335,10 @@ class TestNet(Protocol):
     async def snmp_poll(
         self, ifname: str, targets: list[str], creds: list[Credentials], nets: list[str], cfg: SnmpPollConfig
     ) -> list[SnmpDevice]: ...
+    async def nmap(
+        self, ifname: str, targets: list[str], opts: NmapOptions, timeout_s: float
+    ) -> tuple[NmapScan, bytes]: ...
+    async def source_add(self, ifname: str, lease: Lease, targets: list[str]) -> None: ...
+    async def reach(
+        self, ifname: str, src_ip: str, probes: list[ReachProbe], timeout_s: float = 3.0
+    ) -> list[ReachResult]: ...

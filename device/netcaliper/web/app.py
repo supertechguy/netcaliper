@@ -18,12 +18,15 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .. import __version__
+from ..core import cve_mock
 from ..core.audit import AuditLog
 from ..core.certs import CertStore
 from ..core.clock import clock_synced
 from ..core.config import Settings
+from ..core.cve import NVD_SECRET, CveLookup
 from ..core.db import Database
 from ..core.engagement import EngagementStore
+from ..core.https import request as https_request
 from ..core.ids import utcnow
 from ..core.oui import OuiDb
 from ..core.outbox import Outbox
@@ -133,9 +136,17 @@ def create_app(
         db = await Database(settings.db_path).open()
         app.state.db = db
         app.state.outbox = Outbox(db)
-        app.state.repo = repo = Repository(db)
+        app.state.repo = repo = Repository(db, settings.artifacts_dir)
         app.state.engagements = engagements = EngagementStore(db, AuditLog(db))
         secrets = app.state.secrets
+
+        def cve_lookup() -> CveLookup | None:
+            """NVD/KEV over the management network; canned data in mock mode (never hits NIST)."""
+            cfg = secrets.get(NVD_SECRET) or {}
+            if cfg.get("enabled", "1") != "1":
+                return None
+            fetch = https_request if real else cve_mock.fetch
+            return CveLookup(db, settings.data_dir, cfg.get("api_key") or None, fetch=fetch)
 
         def resolve_step(step: ModuleStep) -> ModuleStep:
             """Steps get locally stored credentials / cert paths filled in (never synced)."""
@@ -167,6 +178,7 @@ def create_app(
             resolve=resolve_step,
             guard_factory=engagements.guard,
             oui=OuiDb(settings.oui_path),
+            cve=cve_lookup,
         )
         if app.state.plane is None and real:
             app.state.plane = TestPlane(RpcClient(settings.helper_socket), settings.test_netns, AuditLog(db))
