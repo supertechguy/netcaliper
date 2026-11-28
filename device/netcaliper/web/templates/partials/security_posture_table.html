@@ -1,0 +1,6 @@
+<h3>{{ icon("wifi") }} Wi-Fi posture</h3>
+<table class="grid"><thead><tr><th>Grade</th><th>Network</th><th>Security</th><th>APs</th><th>PMF</th><th>Why</th></tr></thead><tbody>
+  {% for s in posture.details.ssids %}<tr tabindex="0"><td><span class="grade grade-{{ s.grade }}">{{ s.grade }}</span></td>
+    <td>{{ s.ssid }}{% if s.authorized %} <span class="dim small">(ours)</span>{% endif %}</td><td class="small">{{ s.security }}</td>
+    <td>{{ s.bssids }}</td><td class="small">{{ s.pmf }}</td><td class="small">{{ s.reasons }}</td></tr>{% endfor %}
+</tbody></table>

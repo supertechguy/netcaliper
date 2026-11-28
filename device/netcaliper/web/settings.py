@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Form, Request
@@ -11,6 +14,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from ..core.audit import AuditLog
+from ..core.cve import NVD_SECRET
 from ..core.https import check_url
 from ..core.sync import CloudSync, SyncError
 from .auth import COOKIE, MIN_PASSWORD, SESSION_S, Auth, cert_fingerprint
@@ -77,6 +81,8 @@ def install(
                 engagement=await app.state.engagements.active(),
                 engagements=await app.state.engagements.recent(5),
                 snmp=snmp_labels(app.state.secrets),
+                nvd=_nvd_view(app.state.secrets),
+                kev_age_h=await asyncio.to_thread(_kev_age_h, app.state.settings.data_dir / "kev.json"),
                 suggest_cidr=suggest_cidr(app),
             ),
         )
@@ -179,3 +185,16 @@ def install(
         resp = RedirectResponse("/login", status_code=303)
         resp.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
         return resp
+
+
+def _nvd_view(secrets: Any) -> dict[str, Any]:
+    """What the UI may show about the CVE lookup settings: on/off and whether a key is set."""
+    cfg = secrets.get(NVD_SECRET) or {}
+    return {"enabled": cfg.get("enabled", "1") == "1", "has_key": bool(cfg.get("api_key"))}
+
+
+def _kev_age_h(path: Path) -> float | None:
+    try:
+        return round((time.time() - path.stat().st_mtime) / 3600, 1)
+    except OSError:
+        return None

@@ -83,3 +83,34 @@ class AuditLog:
                     return False, int(row["seq"])
                 prev = row["hash"]
         return True, None
+
+    async def page(
+        self, before: int | None = None, limit: int = 50, action: str = "", engagement_id: str = ""
+    ) -> list[dict[str, Any]]:
+        """Newest first; `before` = seq cursor; `action` = prefix filter (e.g. "active.")."""
+        where: list[str] = ["1=1"]
+        args: list[int | str] = []
+        if before:
+            where.append("seq < ?")
+            args.append(before)
+        if action:
+            where.append("action LIKE ? ESCAPE '\\'")
+            args.append(action.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+        if engagement_id:
+            where.append("engagement_id = ?")
+            args.append(engagement_id)
+        # the WHERE pieces are the constant strings above; every value is a bound parameter
+        sql = "SELECT seq, ts, actor, action, engagement_id, detail FROM audit_log WHERE "
+        sql += " AND ".join(where) + " ORDER BY seq DESC LIMIT ?"
+        async with self.db.conn.execute(sql, (*args, min(max(limit, 1), 200))) as cur:
+            return [
+                {
+                    "seq": r["seq"],
+                    "ts": r["ts"],
+                    "actor": r["actor"],
+                    "action": r["action"],
+                    "engagement_id": r["engagement_id"],
+                    "detail": json.loads(r["detail"]),
+                }
+                for r in await cur.fetchall()
+            ]

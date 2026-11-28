@@ -1,0 +1,12 @@
+<div class="sec-pane" id="audit-pane">
+  <h2>{{ icon("details") }} Audit log</h2>
+  <p class="small">{% if chain[0] %}<span class="ok">✔ hash chain intact</span>{% else %}<span class="st st-fail">CHAIN BROKEN</span> at entry {{ chain[1] }} — the log was altered{% endif %}
+    <span class="dim">· append-only; every active test, engagement and settings change; synced to the dashboard first</span></p>
+  <div class="cats">{% for a, label in [("", "all"), ("active.", "active tests"), ("engagement.", "engagements"), ("baseline.", "baseline"), ("plane.", "test plane"), ("cloud.", "cloud")] %}
+    <button class="btn btn-chip{% if a == action %} on{% endif %}" hx-get="/partials/security/audit?action={{ a }}" hx-target="#pane">{{ label }}</button>{% endfor %}</div>
+  <table class="grid small" data-list><thead><tr><th>#</th><th>Time (UTC)</th><th>Who</th><th>Action</th><th>Detail</th></tr></thead><tbody>
+    {% for e in entries %}<tr tabindex="0"><td>{{ e.seq }}</td><td class="nowrap">{{ e.ts[:19] | replace("T", " ") }}</td><td>{{ e.actor }}</td><td class="nowrap">{{ e.action }}</td>
+      <td class="mono">{% for k, v in e.detail.items() %}{{ k }}={{ v | string | truncate(60) }}{% if not loop.last %} · {% endif %}{% endfor %}</td></tr>{% else %}<tr><td colspan="5" class="dim">No entries.</td></tr>{% endfor %}
+  </tbody></table>
+  {% if entries | length == 50 %}<button class="btn btn-alt" hx-get="/partials/security/audit?action={{ action }}&before={{ entries[-1].seq }}" hx-target="#pane">older →</button>{% endif %}
+</div>

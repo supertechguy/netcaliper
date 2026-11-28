@@ -1,0 +1,16 @@
+{# Start-engagement form (Settings, Security, and the "targets not covered" confirmation). #}
+<form class="inline wrap" hx-post="/settings/engagement" hx-target="#eng-msg">
+  <input name="name" placeholder="engagement name" size="16" maxlength="80" autocomplete="off" required>
+  <input name="authorized_by" placeholder="authorized by (person / ticket)" size="22" maxlength="80" autocomplete="off" required>
+  <input name="cidrs" placeholder="networks, e.g. 192.168.1.0/24" value="{{ suggest_cidr or suggest or '' }}" size="22" autocomplete="off" spellcheck="false" required>
+  <input name="excluded" placeholder="except (optional)" size="14" autocomplete="off" spellcheck="false">
+  <label>hours <input name="hours" type="number" min="0.25" max="720" step="0.25" value="8" size="4"></label>
+  <select name="modules" title="which active tests">
+    <option value="">any active test</option>
+    <option value="discovery.snmp">SNMP polling only</option>
+    <option value="security.nmap">port scans only</option>
+    <option value="security.segmentation">segmentation only</option>
+  </select>
+  <label><input type="checkbox" name="confirm" value="yes" required> I am authorized to test these networks</label>
+  <button class="btn">{{ icon("engagement") }} Start engagement</button>
+</form>

@@ -1,0 +1,31 @@
+<div class="sec-pane">
+  {% if msg %}<p class="notice-{{ msg_cls }}" role="status">{{ msg }}</p>{% endif %}
+  <h2>{{ icon("segment") }} Segmentation matrix</h2>
+  <p class="dim small">From each source (this port, a tagged VLAN, or the Wi-Fi network saved on the Wi-Fi screen) netcaliper tries
+    each probe (TCP port, or ping). Expect <em>deny</em> where traffic must be blocked: reaching it is a <strong>leak</strong>.
+    ACTIVE — every probe target must be inside the engagement.</p>
+  <h3>Sources</h3>
+  {% if matrix.sources %}<table class="kv">{% for s in matrix.sources %}<tr><th>{{ s.name }}</th><td>{{ s.kind }}{% if s.vlan %} {{ s.vlan }}{% endif %}
+    <button class="btn btn-alt btn-sm" hx-post="/security/seg/source/{{ s.name | urlencode }}/delete" hx-target="#pane">{{ icon("forget") }} Remove</button></td></tr>{% endfor %}</table>{% endif %}
+  <form class="inline wrap" hx-post="/security/seg/source" hx-target="#pane">
+    <input name="name" placeholder="name (e.g. guest)" size="12" maxlength="32" autocomplete="off" required>
+    <select name="kind"><option value="native">this port (untagged)</option><option value="vlan">VLAN</option><option value="wifi">saved Wi-Fi network</option></select>
+    <input name="vlan" type="number" min="1" max="4094" placeholder="VLAN id" size="6">
+    <button class="btn">{{ icon("save") }} Add source</button>
+  </form>
+  <h3>Probes</h3>
+  {% if matrix.probes %}<table class="grid small"><thead><tr><th>Probe</th>{% for s in matrix.sources %}<th>{{ s.name }}</th>{% endfor %}<th></th></tr></thead><tbody>
+    {% for p in matrix.probes %}<tr><td>{{ p.name or "" }} <span class="dim">{{ p.target }}{% if p.port %}:{{ p.port }}{% else %} ping{% endif %}</span></td>
+      {% for s in matrix.sources %}<td>{{ p.expect.get(s.name, "—") }}</td>{% endfor %}
+      <td><button class="btn btn-alt btn-sm" hx-post="/security/seg/probe/{{ loop.index0 }}/delete" hx-target="#pane">{{ icon("forget") }}</button></td></tr>{% endfor %}
+  </tbody></table>{% endif %}
+  <form class="inline wrap" hx-post="/security/seg/probe" hx-target="#pane">
+    <input name="name" placeholder="name (e.g. NAS SMB)" size="12" maxlength="40" autocomplete="off">
+    <input name="target" placeholder="IP" size="13" autocomplete="off" spellcheck="false" required>
+    <input name="port" type="number" min="1" max="65535" placeholder="port (empty = ping)" size="8">
+    {% for s in matrix.sources %}<label>{{ s.name }} <select name="expect_{{ s.name }}"><option value="">report</option><option value="allow">allow</option><option value="deny">deny</option></select></label>{% endfor %}
+    <button class="btn">{{ icon("save") }} Add probe</button>
+  </form>
+  <div class="tests"><button class="btn btn-test" hx-post="/security/run/segmentation" hx-target="#sec-run"><span class="lbl">{{ icon("segment") }} Run segmentation test</span><span class="hint">{{ matrix.sources | length }} sources × {{ matrix.probes | length }} probes</span></button></div>
+  <div id="sec-run">{% if run %}{% include "partials/run.html" %}{% elif grid %}{% include "partials/security_grid.html" %}{% endif %}</div>
+</div>

@@ -1,0 +1,21 @@
+<div class="sec-pane">
+  {% if msg %}<p class="notice-{{ msg_cls }}" role="status">{{ msg }}</p>{% endif %}
+  <h2>{{ icon("rogue") }} Rogues & baseline</h2>
+  <p class="dim small">The rogue check compares each run with the infrastructure you expect: access points of your networks, DHCP
+    servers, IPv6 routers and switches. “Trust current” builds that baseline from the latest runs; the dashboard can add to it.</p>
+  <table class="kv">
+    <tr><th>Networks</th><td>{% for n, k in known.ssids.items() %}{{ n }} <span class="dim small">({{ k.bssids | length }} APs{% if k.ouis %}, {{ k.ouis | length }} OUIs{% endif %}{% if k.min_security %}, ≥ {{ k.min_security }}{% endif %})</span>{% if not loop.last %} · {% endif %}{% else %}<span class="dim">none</span>{% endfor %}</td></tr>
+    <tr><th>DHCP servers</th><td>{{ known.dhcp_servers | join(", ") or "—" }}</td></tr>
+    <tr><th>IPv6 routers</th><td>{{ known.ipv6_routers | join(", ") or "—" }}</td></tr>
+    <tr><th>Switches</th><td>{{ known.switches | join(", ") or "—" }}</td></tr>
+  </table>
+  <form class="inline wrap" hx-post="/security/baseline/trust" hx-target="#pane">
+    {% if heard %}<fieldset class="cats" aria-label="your networks"><span class="dim small">Your networks:</span>
+      {% for ssid, n in heard %}<label class="btn btn-chip"><input type="checkbox" name="ssid" value="{{ ssid }}"{% if ssid in preselect %} checked{% endif %}> {{ ssid }} <span class="dim">{{ n }}</span></label>{% endfor %}
+    </fieldset>{% endif %}
+    <button class="btn">{{ icon("save") }} Trust current</button>
+    {% if baseline_exists %}<button class="btn btn-alt" hx-post="/security/baseline/clear" hx-target="#pane" hx-confirm="Delete the device baseline?">{{ icon("forget") }} Clear</button>{% endif %}
+  </form>
+  {% if rogue %}<h3>Last check</h3><p>{{ rogue.message }}</p>
+  {% if rogue.details.get("rogues") %}<table class="grid"><tbody>{% for r in rogue.details.rogues %}<tr><td><span class="sev sev-{{ r.severity }}">{{ r.severity | upper }}</span></td><td>{{ r.title }}</td><td>{{ r.subject }}</td><td class="small">{{ r.detail }}</td></tr>{% endfor %}</tbody></table>{% endif %}{% endif %}
+</div>

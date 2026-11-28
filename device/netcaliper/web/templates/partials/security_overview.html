@@ -1,0 +1,37 @@
+<div class="sec-pane">
+  <h2 id="engagement">{{ icon("engagement") }} Engagement</h2>
+  {% if engagement %}
+  <table class="kv">
+    <tr><th>Name</th><td>{{ engagement.name }} <span class="dim">· authorized by {{ engagement.authorized_by }}</span></td></tr>
+    <tr><th>Networks</th><td>{{ engagement.authorized_cidrs | join(", ") }}{% if engagement.excluded_cidrs %} <span class="dim">except {{ engagement.excluded_cidrs | join(", ") }}</span>{% endif %}</td></tr>
+    <tr><th>Tests</th><td>{{ engagement.allowed_modules | join(", ") if engagement.allowed_modules else "any active test" }}</td></tr>
+    <tr><th>Until</th><td>{{ engagement.expires_at.strftime("%Y-%m-%d %H:%M") }} UTC</td></tr>
+  </table>
+  <div class="forms"><button class="btn btn-alt" hx-post="/settings/engagement/end" hx-target="#eng-msg"
+    hx-confirm="End engagement “{{ engagement.name }}”?">{{ icon("cancel") }} End engagement</button></div>
+  {% else %}
+  <p class="dim small">Port scans, SNMP polling and segmentation are ACTIVE: they only run inside an engagement that names who
+    authorized the testing, which networks, and until when. Everything they do is written to the audit log.</p>
+  {% include "partials/engagement_form.html" %}
+  {% endif %}
+  <div id="eng-msg"></div>
+
+  <h2>Run</h2>
+  <div class="tests">
+    <button class="btn btn-test" hx-post="/security/run/security" hx-target="#sec-run"><span class="lbl">{{ icon("scan") }} Security scan</span><span class="hint">hosts, ports, CVEs, policy, rogues</span></button>
+    <button class="btn btn-test" hx-post="/security/run/wifi-security" hx-target="#sec-run"><span class="lbl">{{ icon("wifi") }} Wi-Fi security</span><span class="hint">posture grades, rogue APs</span></button>
+    <button class="btn btn-test" hx-post="/security/run/segmentation" hx-target="#sec-run"><span class="lbl">{{ icon("segment") }} Segmentation</span><span class="hint">allow/deny matrix</span></button>
+    <button class="btn btn-alt" hx-post="/autotest/cancel" hx-swap="none">{{ icon("cancel") }} Cancel</button>
+  </div>
+  <div id="sec-run">{% if run %}{% include "partials/run.html" %}{% endif %}</div>
+
+  {% if last_id and not run %}
+  <h2>Last security run <a class="small" href="/results/{{ last_id }}">{{ icon("details") }} details</a></h2>
+  <table class="grid steps">{% for r in last %}
+    <tr class="st-{{ r.status }}"><td class="badge"><span class="st st-{{ r.status }}">{{ r.status | upper }}</span></td><td class="name">{{ r.module_id }}</td><td>{{ r.message }}</td></tr>
+  {% endfor %}</table>
+  {% if findings %}<p class="small">{{ findings | length }} finding{{ "s" if findings | length != 1 }}:
+    {% for f in findings[:12] %}<span class="sev sev-{{ f.severity }}">{{ f.rule_id }}</span>{% if not loop.last %} · {% endif %}{% endfor %}{% if findings | length > 12 %} …{% endif %}</p>{% endif %}
+  {% endif %}
+  {% if engagements %}<p class="dim small">Recent engagements: {% for e in engagements %}{{ e.name }} ({{ e.starts_at.strftime("%d %b") }}{% if e.ended_at %}, ended{% elif not e.is_active() %}, expired{% else %}, active{% endif %}){% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+</div>

@@ -1,0 +1,7 @@
+{# Confirmation screen: the requested targets aren't covered by an active engagement. #}
+<div class="notice-warn eng-needed">
+  <p>{{ icon("engagement") }} <strong>Not started:</strong> {{ reason }}{% if targets %} — {{ targets | join(", ") }}{% endif %}.
+    Active tests need an engagement that covers every target. Start one (or widen it) and run again:</p>
+  {% include "partials/engagement_form.html" %}
+  <div id="eng-msg"></div>
+</div>

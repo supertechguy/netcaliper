@@ -1,0 +1,14 @@
+<h3>{{ h.ip }}{% if h.name %} <span class="dim">{{ h.name }}</span>{% endif %}</h3>
+<table class="kv small">
+  {% if h.mac %}<tr><th>MAC</th><td>{{ h.mac }}{% if h.vendor %} · {{ h.vendor }}{% endif %}</td></tr>{% endif %}
+  {% if h.os %}<tr><th>OS guess</th><td>{{ h.os }}</td></tr>{% endif %}
+</table>
+{% if services %}<h4>Services</h4>
+<table class="grid small"><tbody>{% for s in services %}
+  <tr><td class="nowrap">{{ s.port }}/{{ s.proto }}</td><td>{{ s.service }}{% if s.product %} <span class="dim">{{ s.product }}</span>{% endif %}{% if s.tls %}<br><span class="dim">TLS: {{ s.tls }}</span>{% endif %}
+    {% if s.scripts %}<details><summary class="dim">scripts ({{ s.scripts | length }})</summary>{% for sid, out in s.scripts.items() %}<p class="mono small"><strong>{{ sid }}</strong> {{ out }}</p>{% endfor %}</details>{% endif %}</td></tr>
+{% endfor %}</tbody></table>{% else %}<p class="dim small">No open ports found.</p>{% endif %}
+{% if cves %}<h4>CVEs</h4>
+<table class="grid small"><tbody>{% for c in cves %}
+  <tr><td class="nowrap">{% if c.kev %}<span class="sev sev-critical">KEV</span> {% endif %}{{ c.cve }}</td><td class="nowrap">{{ c.cvss if c.cvss is not none else "?" }}</td><td>{{ c.summary[:120] }}</td></tr>
+{% endfor %}</tbody></table>{% endif %}

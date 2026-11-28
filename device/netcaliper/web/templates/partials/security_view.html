@@ -1,0 +1,39 @@
+{# One security run: findings, hosts with services/CVEs, posture, rogues, segmentation. All network-derived text is autoescaped. #}
+<div class="sec-view" id="sec-view">
+  {% if findings %}
+  <h3>Findings</h3>
+  <ul class="list problems" data-list>
+    {% for f in findings %}<li tabindex="0"><span class="sev sev-{{ f.severity }}">{{ f.severity | upper }}</span> {{ f.title }}
+      <span class="dim small">{{ f.rule_id }}{% if f.evidence.get("suspects") %} — {{ f.evidence.suspects[:4] | join(", ") }}{% if f.evidence.suspects | length > 4 %} … +{{ f.evidence.suspects | length - 4 }}{% endif %}{% endif %}</span></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if rows %}
+  <h3>{{ icon("discovery") }} {{ rows | length }} hosts
+    <a class="small" href="/export/inventory/{{ run_id }}.csv" download>{{ icon("save") }} CSV</a>
+    <a class="small" href="/export/inventory/{{ run_id }}.json" download>JSON</a></h3>
+  <div class="disc-split">
+    <table class="grid hosts" data-list>
+      <thead><tr><th>IP</th><th>Name</th><th>Type</th><th>Open ports</th><th>CVEs</th><th>Findings</th></tr></thead>
+      <tbody>{% for h in rows %}
+      <tr tabindex="0" class="click" hx-get="/partials/security/host/{{ run_id }}/{{ h.ip }}" hx-target="#host-detail" hx-trigger="click, keyup[key=='Enter']">
+        <td>{{ h.ip }}</td><td>{{ (h.name or h.vendor or "")[:22] }}</td>
+        <td class="nowrap">{% if h.category %}{{ icon(h.category) }} {{ h.category }}{% endif %}</td>
+        <td class="small">{{ h.open_ports or "" }}</td>
+        <td class="nowrap">{% if h.cves %}{% if h.kev %}<span class="sev sev-critical" title="known exploited">KEV {{ h.kev }}</span> {% endif %}{{ h.cves }} <span class="dim">(max {{ h.max_cvss }})</span>{% endif %}</td>
+        <td class="small">{{ h.findings or "" }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+    <aside id="host-detail" class="host-detail" aria-live="polite"><p class="dim small">Select a host for its services and CVEs.</p></aside>
+  </div>
+  {% endif %}
+  {% if res.get("security.vuln") and res["security.vuln"].details.get("not_checked") %}
+  <p class="warn small">Not checked against NVD: {{ res["security.vuln"].details.not_checked | join(", ") }}</p>{% endif %}
+  {% if res.get("security.wifiposture") %}{% with posture = res["security.wifiposture"] %}{% include "partials/security_posture_table.html" %}{% endwith %}{% endif %}
+  {% if res.get("security.rogue") and res["security.rogue"].details.get("rogues") %}
+  <h3>Rogues</h3>
+  <table class="grid"><thead><tr><th>Severity</th><th>What</th><th>Subject</th><th>Detail</th></tr></thead><tbody>
+    {% for r in res["security.rogue"].details.rogues %}<tr><td><span class="sev sev-{{ r.severity }}">{{ r.severity | upper }}</span></td><td>{{ r.title }}</td><td>{{ r.subject }}</td><td class="small">{{ r.detail }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% endif %}
+  {% if grid %}{% include "partials/security_grid.html" %}{% endif %}
+</div>

@@ -1,0 +1,16 @@
+<div class="sec-pane">
+  <h2>{{ icon("scan") }} Port / service scan</h2>
+  <form class="inline wrap scan-form" hx-post="/security/run/security" hx-target="#sec-run">
+    <fieldset class="cats" aria-label="preset">
+      {% for p, label, hint in [("quick", "Quick", "top 100 TCP ports"), ("standard", "Standard", "top 1000 + versions + TLS"), ("deep", "Deep", "+ OS + safe NSE scripts"), ("ping", "Ping", "who is up")] %}
+      <label class="btn btn-chip radio"><input type="radio" name="preset" value="{{ p }}"{% if p == "standard" %} checked{% endif %}> {{ label }} <span class="dim">{{ hint }}</span></label>
+      {% endfor %}
+    </fieldset>
+    <input name="targets" value="{{ suggest_cidr }}" placeholder="targets: 192.168.1.0/24 192.168.1.10-20" size="34" autocomplete="off" spellcheck="false">
+    <input name="ports" placeholder="ports (optional) 22,80,443" size="18" autocomplete="off" spellcheck="false">
+    <button class="btn">{{ icon("scan") }} Scan</button>
+  </form>
+  <p class="dim small">Targets must be inside the engagement (IP addresses, networks up to 1024 addresses, or a.b.c.d-e ranges).
+    Rate-limited to 300 packets/s. Software versions found are looked up at NIST NVD (Settings → Security).</p>
+  <div id="sec-run">{% if run %}{% include "partials/run.html" %}{% elif last_id %}<div hx-get="/partials/security/view/{{ last_id }}" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}</div>
+</div>

@@ -1,0 +1,8 @@
+<div class="sec-pane">
+  <div class="tests"><button class="btn btn-test" hx-post="/security/run/wifi-security" hx-target="#sec-run"><span class="lbl">{{ icon("wifi") }} Wi-Fi security</span><span class="hint">scan every radio and grade each network</span></button></div>
+  <div id="sec-run">{% if run %}{% include "partials/run.html" %}{% endif %}</div>
+  {% if posture %}{% include "partials/security_posture_table.html" %}
+  <p class="dim small">Grades: A = WPA3 or 802.1X; B = WPA2-Personal / transition / OWE; one step down each for no PMF, WPS, mixed security
+    across APs; TKIP caps at D; open, WEP and TKIP-only are F. “ours” = in the engagement's SSIDs or the baseline.</p>
+  {% else %}<p class="dim">No Wi-Fi posture yet.</p>{% endif %}
+</div>

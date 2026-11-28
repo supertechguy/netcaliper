@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Security · netcaliper{% endblock %}
+{% block main %}
+<section class="page security">
+  <h1>{{ icon("security", "ico h-ico") }} Security</h1>
+  <p class="dim small sub">
+    {% if engagement %}{{ icon("engagement") }} engagement “{{ engagement.name }}” · {{ engagement.authorized_cidrs | join(", ") }}
+      · {{ engagement.allowed_modules | join(", ") if engagement.allowed_modules else "any active test" }}
+      · until {{ engagement.expires_at.strftime("%H:%M %d %b") }} UTC
+    {% else %}<span class="warn">no engagement</span> — port scans and segmentation need one (Overview){% endif %}{% if mock %} · simulated{% endif %}</p>
+  <nav class="cats tabs" role="tablist" aria-label="Security views">
+    {% for slug, title in tabs %}
+    <button class="btn btn-chip{% if slug == tab %} on{% endif %}" role="tab" aria-selected="{{ 'true' if slug == tab else 'false' }}"
+      hx-get="/partials/security/{{ slug }}" hx-target="#pane" hx-push-url="/s/security?v={{ slug }}"
+      hx-on::after-request="document.querySelectorAll('.tabs .btn').forEach(b=>b.classList.toggle('on', b===this))"
+      {% if slug == tab %}autofocus{% endif %}>{{ title }}</button>
+    {% endfor %}
+  </nav>
+  <div id="pane">{% include "partials/security_" ~ tab ~ ".html" %}</div>
+</section>
+{% endblock %}
+{% block keyhints %}<kbd>←↑→↓</kbd> choose · <kbd>Enter</kbd> open / run · <kbd>Esc</kbd> back{% endblock %}

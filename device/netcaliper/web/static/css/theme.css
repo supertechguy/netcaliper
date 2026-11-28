@@ -157,3 +157,22 @@ svg.topo .tn.us rect { stroke: var(--info); }
 svg.topo .tn svg { color: var(--fg); }
 svg.topo .tn1 { fill: var(--fg); font: 15px var(--font); }
 svg.topo .tn2 { fill: var(--fg-dim); font: 12px var(--font); }
+
+/* Security (Phase 6) */
+.sev { display: inline-block; min-width: 4.2em; text-align: center; font-size: .7em; border: 1px solid currentColor;
+  border-radius: 3px; padding: 0 .3em; margin-right: .2em; }
+.sev-critical { color: var(--bg); background: var(--fail); border-color: var(--fail); }
+.sev-high { color: var(--fail); } .sev-medium { color: var(--warn); } .sev-low { color: var(--info); } .sev-info { color: var(--fg-dim); }
+.grade { display: inline-block; width: 1.6em; text-align: center; font-weight: bold; border: 1px solid currentColor; border-radius: 3px; }
+.grade-A { color: var(--ok); } .grade-B { color: var(--fg); } .grade-C { color: var(--info); } .grade-D { color: var(--warn); }
+.grade-F { color: var(--bg); background: var(--fail); border-color: var(--fail); }
+.tabs { margin-top: 0; } .tabs .btn-chip { font-size: .8em; }
+label.btn-chip.radio, label.btn-chip { display: inline-flex; align-items: center; gap: .35em; cursor: pointer; }
+label.btn-chip:has(input:checked) { color: var(--fg); border-color: var(--fg); }
+fieldset.cats { border: 0; padding: 0; margin: 0 0 4px; }
+table.seg td { white-space: nowrap; font-size: .85em; }
+td.seg-leak { color: var(--bg); background: var(--fail); } td.seg-blocked { color: var(--warn); outline: 1px solid var(--warn); }
+td.seg-ok { color: var(--ok); } td.seg-error { color: var(--fail); } td.seg-info { color: var(--fg-dim); }
+.mono { font-family: var(--font); word-break: break-all; }
+.eng-needed form { margin-top: 6px; }
+.sec-pane h2:first-child { margin-top: 4px; }

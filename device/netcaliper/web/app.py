@@ -47,6 +47,8 @@ from .discovery import snmp_credentials
 from .icons import icon, wordmark
 from .kiosk import blank_after_s, on_ac, read_env
 from .sections import BY_SLUG, SECTIONS
+from .security import install as install_security
+from .security import load_matrix
 from .settings import install as install_settings
 from .wifi import install as install_wifi
 from .wifi import resolve_wifi
@@ -160,6 +162,14 @@ def create_app(
                 step = step.model_copy(
                     update={"config": {**step.config, "credentials": snmp_credentials(secrets)}}
                 )
+            if step.module == "security.segmentation":
+                cfg = dict(step.config)
+                if not cfg.get("sources") and not cfg.get("probes"):  # the matrix from the Security screen
+                    cfg.update(load_matrix(settings.data_dir / "segmentation.json").model_dump(mode="json"))
+                if any(s.get("kind") == "wifi" for s in cfg.get("sources") or []):
+                    saved = resolve_wifi(ModuleStep(module="wifi.connect"), secrets, app.state.certs).config
+                    cfg["wifi"] = saved if saved.get("ssid") else None
+                return step.model_copy(update={"config": cfg})
             return resolve_wifi(step, secrets, app.state.certs)
 
         modules = all_modules()
@@ -448,6 +458,7 @@ def create_app(
     )
     install_settings(app, templates, ctx, notice, profiles)
     install_discovery(app, templates, ctx, start_partial, notice)
+    install_security(app, templates, ctx, start_partial, notice)
 
     # JSON API
     @app.get("/api/v1/profiles")

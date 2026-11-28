@@ -30,6 +30,7 @@ from .sections import BY_SLUG
 from .topology import render as render_topology
 
 SECRET = "snmp"  # noqa: S105 - name of the secret-store entry
+ACTIVE_CHOICES = ("discovery.snmp", "security.nmap", "security.segmentation")
 MAX_CREDS = 8
 
 
@@ -199,6 +200,7 @@ def install(
         excluded: str = Form(""),
         hours: float = Form(8.0),
         snmp_only: str = Form(""),
+        modules: str = Form(""),
         confirm: str = Form(""),
     ) -> HTMLResponse:
         if confirm != "yes":
@@ -212,7 +214,11 @@ def install(
                 authorized_by=authorized_by.strip()[:80],
                 authorized_cidrs=[c for c in cidrs.replace(",", " ").split() if c],
                 excluded_cidrs=[c for c in excluded.replace(",", " ").split() if c],
-                allowed_modules=["discovery.snmp"] if snmp_only else None,
+                allowed_modules=["discovery.snmp"]
+                if snmp_only
+                else [modules]
+                if modules in ACTIVE_CHOICES
+                else None,
                 starts_at=now,
                 expires_at=now + timedelta(hours=hours),
                 created_via=actor(request),

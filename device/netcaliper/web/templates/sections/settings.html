@@ -51,7 +51,7 @@
   <div id="remote-msg"></div>
 
   <h2 id="engagement">{{ icon("engagement") }} Engagement</h2>
-  <p class="dim small">ACTIVE tests (SNMP polling of other devices now; nmap later) only run inside an engagement: who authorized
+  <p class="dim small">ACTIVE tests (SNMP polling, port scans, segmentation) only run inside an engagement: who authorized
     the testing, which networks, until when. Everything an active test does is written to the audit log.</p>
   {% if engagement %}
   <table class="kv">
@@ -64,16 +64,7 @@
   <div class="forms"><button class="btn btn-alt" hx-post="/settings/engagement/end" hx-target="#eng-msg"
     hx-confirm="End engagement “{{ engagement.name }}”? Active tests stop being allowed.">{{ icon("cancel") }} End engagement</button></div>
   {% else %}
-  <form class="inline wrap" hx-post="/settings/engagement" hx-target="#eng-msg">
-    <input name="name" placeholder="engagement name" size="16" maxlength="80" autocomplete="off" required>
-    <input name="authorized_by" placeholder="authorized by (person / ticket)" size="22" maxlength="80" autocomplete="off" required>
-    <input name="cidrs" placeholder="networks, e.g. 192.168.1.0/24" value="{{ suggest_cidr }}" size="22" autocomplete="off" spellcheck="false" required>
-    <input name="excluded" placeholder="except (optional)" size="14" autocomplete="off" spellcheck="false">
-    <label>hours <input name="hours" type="number" min="0.25" max="720" step="0.25" value="8" size="4"></label>
-    <label><input type="checkbox" name="snmp_only" value="1" checked> SNMP only</label>
-    <label><input type="checkbox" name="confirm" value="yes" required> I am authorized to test these networks</label>
-    <button class="btn">{{ icon("engagement") }} Start engagement</button>
-  </form>
+  {% include "partials/engagement_form.html" %}
   {% endif %}
   <div id="eng-msg"></div>
   {% if engagements %}<p class="dim small">Recent: {% for e in engagements %}{{ e.name }} ({{ e.starts_at.strftime("%d %b") }}{% if e.ended_at %}, ended{% elif not e.is_active() %}, expired{% else %}, active{% endif %}){% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
@@ -99,6 +90,20 @@
     <button class="btn">{{ icon("save") }} Add</button>
   </form>
   <div id="snmp-msg"></div>
+
+  <h2 id="security">{{ icon("security") }} Security</h2>
+  <p class="dim small">CVE lookup sends only the software names and versions that scans identified (CPE strings such as
+    <code>openbsd:openssh:7.4</code>) to NIST's National Vulnerability Database — never addresses or anything else about your
+    network. Results are cached for 7 days. CISA's Known Exploited Vulnerabilities list is downloaded daily.</p>
+  <form class="inline wrap" hx-post="/settings/security" hx-target="#sec-msg">
+    <label><input type="checkbox" name="enabled" value="1"{% if nvd.enabled %} checked{% endif %}> Look up CVEs at NIST NVD</label>
+    <input name="api_key" type="password" placeholder="{{ 'NVD API key saved' if nvd.has_key else 'NVD API key (optional, faster)' }}" size="24" autocomplete="off">
+    {% if nvd.has_key %}<label><input type="checkbox" name="clear_key" value="1"> forget key</label>{% endif %}
+    <button class="btn">{{ icon("save") }} Save</button>
+    <button class="btn btn-alt" hx-post="/settings/security/kev" hx-target="#sec-msg">{{ icon("reset") }} Update KEV list</button>
+  </form>
+  <p class="dim small">KEV list: {% if kev_age_h is not none %}updated {{ kev_age_h }} h ago{% else %}not downloaded yet{% endif %}.</p>
+  <div id="sec-msg"></div>
 
   <h2>Profiles</h2>
   <table class="kv">

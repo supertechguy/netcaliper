@@ -54,7 +54,7 @@
 | 3 | Wi-Fi core | multi-radio scan, IE decoding, channel/interference analysis, connection test (PSK + EAP), roaming, client discovery (monitor), locate | done (uConsole: scan on both radios, PSK/SAE connect + DHCP vs a lab AP, monitor + locate on the MT7610U; hwsim netns test incl. roaming; EAP verified by config tests only) |
 | 4 | Cloud sync v1 | Worker + D1 + migrations + Actions deploy, enroll, sync, config pull, Access JWT check, usage meter + back-off, retention cron, basic dashboard | done (deployed 2026-11-28 to netcaliper.supertechguy.net behind Access; uConsole enrolled and syncing; findings show the SSID/BSSID they refer to) |
 | 5 | Discovery | ARP/ICMP/mDNS/SSDP/NetBIOS/LLDP, SNMP v1/2c/3, OUI DB, classification, topology, problem detection | done (uConsole on a real /24: ~62 hosts named, vendored and placed on switch ports, LLDP to the gateway, SNMP v2c poll of the core switch under an engagement, inferred FDB link in the topology, synced to the cloud; netns test as root for mDNS/SSDP/NBNS/SNMP v2c+v3 and agent scope refusals. SNMP v3 against a real agent and the problem rules verified on mock/netns only) |
-| 6 | Security | engagements + audit UI, scope guard, nmap + NSE + CVE enrichment, policy engine, rogue detection, wireless posture, segmentation, inventory export | in progress (nmap, CVE enrichment, policy, rogue, posture and segmentation built on mock; UI and cloud next) |
+| 6 | Security | engagements + audit UI, scope guard, nmap + NSE + CVE enrichment, policy engine, rogue detection, wireless posture, segmentation, inventory export | in progress (modules + Security screen built on mock; cloud policies, netns tests, docs and device verification next) |
 | 7 | AirMapper | floor plans, walk-and-click survey (passive/active), heatmaps, survey sync + dashboard viewer | planned |
 | 8 | RF & BLE | BLE discovery/locate, nRF24 2.4 GHz sweep + MouseJack detection, rtl_433 inventory, rtl_power sweeps | planned |
 | 9 | Perf, capture, reports | iperf3 + reflector/peer mode, path analysis, packet capture, HTML/PDF reports (device + cloud share links) | planned |
@@ -117,7 +117,7 @@
 ### Security
 | Feature | Src | Module | Hardware | Phase | Status |
 |---|---|---|---|---|---|
-| Engagements, scope guard, confirmation, hash-chained audit log | C | `core.engagement`, `core.audit` | — | 6 (guard + audit chain done in 0; UI in 6) | in progress |
+| Engagements, scope guard, confirmation, hash-chained audit log | C | `core.engagement`, `core.audit` | — | 6 (guard + audit chain done in 0; UI in 6) | built (mock) |
 | nmap host/port/service/OS + NSE | C | `security.nmap` | any test iface | 6 | built (mock) |
 | Vulnerability assessment (NSE + CPE→CVE enrichment) | C | `security.vuln` | — | 6 | built (mock) |
 | Greenbone/OpenVAS on device | C | — | — | — | won't do (too heavy for CM4; GVM report import maybe later) |
@@ -125,7 +125,7 @@
 | Rogue detection: APs, evil twins, DHCP, unknown switches | C | `security.rogue` | radio / wired | 6 | built (mock) |
 | Wireless security posture report | C | `security.wifiposture` | any radio | 6 | built (mock) |
 | Segmentation testing (per VLAN/SSID allow/deny matrix) | C | `security.segmentation` | test iface | 6 | built (mock) |
-| Edge inventory export CSV/JSON | C | `security.inventory` | — | 6 | planned |
+| Edge inventory export CSV/JSON | C | `/export/inventory/<run>.csv\|json` | — | 6 | built (mock) |
 | MouseJack-vulnerable HID detection (detect only) | X | `rf.mousejack` | nRF24LU1+ (RFStorm fw) | 8 | planned |
 | Sub-GHz IoT inventory (rtl_433) | X | `rf.ism433` | RTL-SDR | 8 | planned |
 | RF interference sweep (rtl_power) | X | `rf.sweep` | RTL-SDR (E4000: ~52–2200 MHz, gap ~1100–1250) | 8 | planned |

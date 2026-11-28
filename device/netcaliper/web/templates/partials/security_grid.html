@@ -1,0 +1,7 @@
+<h3>{{ icon("segment") }} Segmentation</h3>
+<table class="grid seg"><thead><tr><th>Probe</th>{% for s in grid.sources %}<th>{{ s }}</th>{% endfor %}</tr></thead><tbody>
+  {% for p in grid.probes %}<tr><td>{{ p }}</td>{% for s in grid.sources %}{% with c = grid.cell.get((p, s)) %}
+    <td class="seg-{{ c.verdict if c else 'none' }}" title="{{ c.detail if c else '' }}">{% if c %}{{ "✔ reach" if c.reachable else ("✖ " ~ c.detail if c.reachable is not none else "—") }}{% if c.expect %}<span class="dim small"> want {{ c.expect }}</span>{% endif %}{% if c.verdict in ("leak", "blocked") %} <strong>{{ c.verdict | upper }}</strong>{% endif %}{% endif %}</td>
+  {% endwith %}{% endfor %}</tr>{% endfor %}
+</tbody></table>
+<p class="dim small">{% for i in grid.info %}{{ i.name }}: {{ i.ip or "—" }}{% if i.error %} <span class="warn">{{ i.error }}</span>{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</p>
