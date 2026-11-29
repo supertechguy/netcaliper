@@ -34,6 +34,7 @@ from ..core.policy import load_policy
 from ..core.repo import Repository
 from ..core.rpc import RpcClient
 from ..core.secrets import SecretStore
+from ..core.survey import SurveyStore
 from ..core.sync import CloudSync
 from ..core.testplane import TestPlane, watch_hotplug
 from ..drivers.registry import HardwareRegistry
@@ -41,6 +42,7 @@ from ..modules.autotest import AutoTest, Busy, Profile, load_profiles
 from ..modules.registry import all_modules
 from ..modules.runner import ModuleRunner, ModuleStep
 from ..net.base import TestNet
+from .airmapper import install as install_airmapper
 from .auth import COOKIE, Auth
 from .discovery import install as install_discovery
 from .discovery import snmp_credentials
@@ -141,6 +143,7 @@ def create_app(
         app.state.outbox = Outbox(db)
         app.state.repo = repo = Repository(db, settings.artifacts_dir)
         app.state.engagements = engagements = EngagementStore(db, AuditLog(db))
+        app.state.surveys = SurveyStore(db)
         secrets = app.state.secrets
 
         def cve_lookup() -> CveLookup | None:
@@ -216,6 +219,11 @@ def create_app(
             yield
         finally:
             await app.state.autotest.cancel()
+            if app.state.survey_live is not None:
+                with contextlib.suppress(Exception):
+                    await app.state.survey_stop()
+            if app.state.survey_watchdog is not None:
+                app.state.survey_watchdog.cancel()
             sync_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await sync_task
@@ -299,6 +307,8 @@ def create_app(
         try:
             run = at.start(profile)
         except Busy:
+            if at.external_busy:
+                return notice(request, f"Not started: {at.external_busy}.")
             run = at.current
         return templates.TemplateResponse(request, "partials/run.html", ctx(request, run=run))
 
@@ -460,6 +470,15 @@ def create_app(
     install_settings(app, templates, ctx, notice, profiles)
     install_discovery(app, templates, ctx, start_partial, notice)
     install_security(app, templates, ctx, start_partial, notice)
+    helper_rpc = RpcClient(settings.helper_socket, timeout=60) if real else None
+    install_airmapper(
+        app,
+        templates,
+        ctx,
+        notice,
+        RpcClient(settings.agent_socket, timeout=90) if real else None,
+        helper_rpc.call if helper_rpc else None,
+    )
 
     # JSON API
     @app.get("/api/v1/profiles")

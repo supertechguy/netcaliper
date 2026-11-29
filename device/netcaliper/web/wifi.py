@@ -273,8 +273,10 @@ def install(
         at: AutoTest = app.state.autotest
         if not _MAC.match(mac.lower()) or not 2400 <= freq <= 7125:
             return JSONResponse({"detail": "invalid mac/freq"}, status_code=400)
-        if at.busy:
-            return JSONResponse({"detail": "a test run is using the radios"}, status_code=409)
+        if at.busy or at.external_busy:
+            return JSONResponse(
+                {"detail": at.external_busy or "a test run is using the radios"}, status_code=409
+            )
         dev = radio("monitor") or radio("test-wifi")
         if dev is None or dev.ifname is None:
             return JSONResponse({"detail": "no test radio"}, status_code=409)

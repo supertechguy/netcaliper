@@ -127,6 +127,7 @@ class AutoTest:
         self.policy = policy
         self.current: RunState | None = None
         self.history: dict[str, RunState] = {}  # this boot's runs, newest last
+        self.external_busy: str | None = None  # e.g. an AirMapper survey holds the radios
         self._task: asyncio.Task[RunState] | None = None
 
     @property
@@ -158,6 +159,8 @@ class AutoTest:
     def start(self, profile: Profile) -> RunState:
         if self.busy:
             raise Busy("a run is already in progress")
+        if self.external_busy:
+            raise Busy(self.external_busy)
         modules = self.runner.modules
         state = RunState(
             run_id=new_id(),

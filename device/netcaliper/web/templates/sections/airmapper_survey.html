@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}{{ survey.name }} · AirMapper{% endblock %}
+{% block main %}
+<section class="page am-survey" data-survey="{{ survey.id }}" data-w="{{ plan.w }}" data-h="{{ plan.h }}" data-mpp="{{ plan.m_per_px }}"
+  data-img="{{ '/airmapper/plan/' ~ plan.id ~ '/image' if plan.file else '' }}" data-mode="{{ survey.mode }}">
+  <h1>{{ icon("airmapper", "ico h-ico") }} {{ survey.name }} <span class="dim small">{{ plan.name }} · {{ survey.mode }}{% if mock %} · simulated office{% endif %}</span></h1>
+  <div class="am-wrap">
+    <canvas id="am-canvas" tabindex="0" aria-label="floor plan: the cursor is where you stand"></canvas>
+    <aside class="am-side" aria-live="polite">
+      <p id="am-state">Opening…</p>
+      <dl class="am-last" id="am-last"></dl>
+      <div class="am-btns">
+        <button class="btn" id="b-sample">{{ icon("scan") }} Sample</button>
+        <button class="btn btn-alt" id="b-walk">{{ icon("walk") }}<span> Start walk</span></button>
+        <button class="btn btn-alt" id="b-undo">{{ icon("reset") }} Undo</button>
+      </div>
+      <div class="am-row">
+      <label><span>Layer <kbd>1</kbd>–<kbd>9</kbd></span>
+        <select id="layer">
+          <option value="">plan + samples only</option>
+          <option value="signal">1 · signal (best AP)</option>
+          <option value="snr">2 · SNR</option>
+          <option value="aps">3 · APs above requirement</option>
+          <option value="cochannel">4 · co-channel radios</option>
+          <option value="ap">5 · one AP (<kbd>[</kbd> <kbd>]</kbd>)</option>
+          {% if survey.mode == "active" %}<option value="rate">6 · TX rate</option>
+          <option value="rtt">7 · gateway latency</option>
+          <option value="loss">8 · ping loss</option>
+          <option value="roam">9 · connected AP</option>{% endif %}
+        </select></label>
+      <label><span>Band <kbd>B</kbd></span> <select id="band"><option value="">all</option><option value="2.4">2.4 GHz</option><option value="5">5 GHz</option><option value="6">6 GHz</option></select></label>
+      </div>
+      <div class="am-row">
+      <label><span>Networks</span> <input id="ssids" size="12" value="{{ survey.options.ssids | join(', ') }}" placeholder="all" spellcheck="false" autocomplete="off"></label>
+      <label><span>Requirement</span> <select id="preset">{% for k, v in presets.items() %}<option value="{{ k }}" {% if survey.options.preset == k %}selected{% endif %}>{{ k }} ({{ v.min_dbm }} dBm, SNR {{ v.min_snr }}, {{ v.min_aps }} AP)</option>{% endfor %}</select></label>
+      </div>
+      <div id="am-legend" class="am-legend"></div>
+      <p id="am-cover"></p>
+      <div class="am-btns">
+        <button class="btn btn-alt" id="b-png">{{ icon("save") }} PNG</button>
+        <a class="btn btn-alt" href="/airmapper/survey/{{ survey.id }}/samples.csv">{{ icon("save") }} CSV</a>
+        <button class="btn btn-alt" id="b-end">{{ icon("cancel") }} Finish</button>
+      </div>
+    </aside>
+  </div>
+</section>
+<script type="module" src="/static/js/survey.js"></script>
+{% endblock %}
+{% block keyhints %}<kbd>←↑→↓</kbd> move (<kbd>Shift</kbd> fine) · <kbd>Enter</kbd> sample · <kbd>W</kbd> walk · <kbd>U</kbd> undo · <kbd>1</kbd>–<kbd>9</kbd> layer · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>E</kbd> PNG · <kbd>F</kbd> finish · <kbd>Esc</kbd> back{% endblock %}

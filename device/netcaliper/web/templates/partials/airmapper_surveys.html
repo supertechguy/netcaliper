@@ -1,0 +1,49 @@
+<div class="am-pane">
+  {% if msg %}<p class="notice-{{ msg_cls }}" role="status">{{ msg }}</p>{% endif %}
+  {% if surveys %}
+  <table class="grid small">
+    <thead><tr><th>Survey</th><th>Floor plan</th><th>Mode</th><th>Samples</th><th>Updated (UTC)</th><th></th></tr></thead>
+    <tbody>{% for v in surveys %}<tr>
+      <td><a class="btn btn-alt" href="/airmapper/survey/{{ v.s.id }}">{{ icon("heatmap") }} {{ v.s.name }}</a></td>
+      <td>{{ v.plan.name if v.plan else "—" }}</td>
+      <td>{{ v.s.mode }}{% if v.s.ended_at %} <span class="dim">· ended</span>{% endif %}</td>
+      <td>{{ v.s.samples }}</td>
+      <td class="dim">{{ v.s.updated_at[:16] | replace("T", " ") }}</td>
+      <td><button class="btn btn-alt btn-sm" hx-post="/airmapper/survey/{{ v.s.id }}/delete" hx-target="#pane"
+        hx-confirm="Delete survey “{{ v.s.name }}” from this device?">{{ icon("forget") }} Delete</button></td>
+    </tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p class="dim">No surveys yet.</p>{% endif %}
+
+  <h2>{{ icon("walk") }} New survey</h2>
+  {% set ready = plans | selectattr("plan.m_per_px") | list %}
+  {% if not ready %}<p class="warn">Add and calibrate a floor plan first (Floor plans tab).</p>{% else %}
+  <form class="stack" hx-post="/airmapper/survey" hx-target="#pane">
+    <div class="inline wrap">
+      <label>Name <input name="name" maxlength="60" size="22" placeholder="e.g. 2nd floor" autocomplete="off"></label>
+      <label>Floor plan <select name="plan_id">{% for v in ready %}<option value="{{ v.plan.id }}">{{ v.plan.name }} ({{ v.size[0] }} × {{ v.size[1] }} m)</option>{% endfor %}</select></label>
+    </div>
+    <div class="inline wrap">
+      <span class="radio-chips" role="radiogroup" aria-label="Mode">
+        <label class="btn btn-chip"><input type="radio" name="mode" value="passive" checked> Passive (scan)</label>
+        <label class="btn btn-chip"><input type="radio" name="mode" value="active" {% if not saved_ssid %}disabled{% endif %}> Active ({{ saved_ssid or "save a network on the Wi-Fi screen" }})</label>
+      </span>
+    </div>
+    <div class="inline wrap">
+      <label>Networks to judge <input name="ssids" size="24" value="{{ saved_ssid }}" placeholder="SSIDs, comma-separated (empty = all)" autocomplete="off" spellcheck="false"></label>
+      <label>Requirement <select name="preset">
+        <option value="data">data (−70 dBm, SNR 20)</option>
+        <option value="voice">voice (−67 dBm, SNR 25, 2 APs)</option>
+        <option value="location">location (3 APs ≥ −75 dBm)</option>
+      </select></label>
+      <label>Channels <select name="channels">
+        <option value="all">all</option>
+        <option value="mine">only where my networks are (faster walks)</option>
+      </select></label>
+    </div>
+    <p class="dim small">Passive mode scans with every test radio. Active mode stays connected to {{ saved_ssid or "the saved network" }} on the test radio
+      (signal, rate, roams, gateway ping) and scans with the other radio, if there is one.</p>
+    <button class="btn">{{ icon("walk") }} Start survey</button>
+  </form>
+  {% endif %}
+</div>

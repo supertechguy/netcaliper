@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}AirMapper · netcaliper{% endblock %}
+{% block main %}
+<section class="page airmapper">
+  <h1>{{ icon("airmapper", "ico h-ico") }} AirMapper</h1>
+  <p class="dim small sub">Wi-Fi site survey on a floor plan: walk, sample, see coverage.
+    {% if radios %}Radios: {{ radios.values() | join(", ") }}{% else %}<span class="warn">no Wi-Fi test radio</span>{% endif %}
+    {% if live %} · <span class="warn">a survey is open and holds the radios</span>{% endif %}{% if mock %} · simulated office{% endif %}</p>
+  <nav class="cats tabs" role="tablist" aria-label="AirMapper views">
+    {% for slug, title in tabs %}
+    <button class="btn btn-chip{% if slug == tab %} on{% endif %}" role="tab" aria-selected="{{ 'true' if slug == tab else 'false' }}"
+      hx-get="/partials/airmapper/{{ slug }}" hx-target="#pane" hx-push-url="/s/airmapper?v={{ slug }}"
+      hx-on::after-request="document.querySelectorAll('.tabs .btn').forEach(b=>b.classList.toggle('on', b===this))"
+      {% if slug == tab %}autofocus{% endif %}>{{ title }}</button>
+    {% endfor %}
+  </nav>
+  <div id="pane">{% include "partials/airmapper_" ~ tab ~ ".html" %}</div>
+</section>
+{% endblock %}
+{% block keyhints %}<kbd>←↑→↓</kbd> choose · <kbd>Enter</kbd> open · <kbd>Esc</kbd> back{% endblock %}

@@ -1,0 +1,41 @@
+<div class="am-pane">
+  {% if msg %}<p class="notice-{{ msg_cls }}" role="status">{{ msg }}</p>{% endif %}
+  {% if plans %}
+  <div class="am-plans">{% for v in plans %}{% set p = v.plan %}
+    <div class="am-plan">
+      {% if p.file %}<img src="/airmapper/plan/{{ p.id }}/image" alt="" loading="lazy">{% else %}<div class="am-blank">{{ icon("plan") }}</div>{% endif %}
+      <div><strong>{{ p.name }}</strong>
+        <div class="dim small">{% if v.size %}{{ v.size[0] }} × {{ v.size[1] }} m{% else %}<span class="warn">not calibrated</span>{% endif %}
+          · {{ p.w }} × {{ p.h }} px{% if p.origin == "cloud" %} · from the dashboard{% endif %}</div>
+        <div class="inline">
+          <a class="btn btn-alt" href="/airmapper/plan/{{ p.id }}">{{ icon("details") }} {{ "Re-calibrate" if v.size else "Calibrate" }}</a>
+          <button class="btn btn-alt" hx-post="/airmapper/plan/{{ p.id }}/delete" aria-label="Delete {{ p.name }}" hx-target="#pane" hx-confirm="Delete floor plan “{{ p.name }}”?">{{ icon("forget") }}</button>
+        </div></div>
+    </div>{% endfor %}
+  </div>
+  {% else %}<p class="dim">No floor plans yet.</p>{% endif %}
+
+  <h2>{{ icon("import") }} Add a floor plan</h2>
+  <form class="inline wrap" hx-post="/airmapper/plan" hx-target="#pane" hx-encoding="multipart/form-data">
+    <input type="file" name="file" accept=".png,.jpg,.jpeg,.webp,.pdf,image/png,image/jpeg,image/webp,application/pdf" required>
+    <input name="name" maxlength="60" size="18" placeholder="name" autocomplete="off">
+    <button class="btn">{{ icon("import") }} Upload</button>
+  </form>
+  <p class="dim small">PNG, JPEG, WebP or PDF (first page), up to 20 MB. Easiest from a browser on another computer
+    (Settings → Remote access). With cloud sync on, a downscaled copy goes to the dashboard with the survey.</p>
+  <form class="inline wrap" hx-post="/airmapper/usb" hx-target="#pane">
+    <button class="btn btn-alt">{{ icon("usb") }} Look on a USB stick</button>
+  </form>
+  {% if usb %}<table class="grid small">{% for d in usb %}
+    <tr><th colspan="2">{{ d.dev }}{% if d.error %} <span class="warn">{{ d.error }}</span>{% endif %}</th></tr>
+    {% for f in d.files %}<tr><td>{{ f.path }} <span class="dim">{{ (f.size / 1024) | round | int }} KB</span></td>
+      <td><form hx-post="/airmapper/usb/import" hx-target="#pane"><input type="hidden" name="dev" value="{{ d.dev }}"><input type="hidden" name="path" value="{{ f.path }}">
+        <button class="btn btn-alt btn-sm">{{ icon("import") }} Import</button></form></td></tr>
+    {% else %}{% if not d.error %}<tr><td class="dim" colspan="2">no PNG/JPEG/WebP/PDF files</td></tr>{% endif %}{% endfor %}
+  {% endfor %}</table>{% endif %}
+  <form class="inline wrap" hx-post="/airmapper/plan/blank" hx-target="#pane">
+    <input name="name" maxlength="60" size="14" placeholder="name" autocomplete="off">
+    <label><input name="width_m" type="number" min="1" max="400" step="0.5" size="5" required> × <input name="height_m" type="number" min="1" max="400" step="0.5" size="5" required> m</label>
+    <button class="btn btn-alt">{{ icon("plan") }} Blank grid</button>
+  </form>
+</div>

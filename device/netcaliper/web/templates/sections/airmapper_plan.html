@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Calibrate {{ plan.name }} · netcaliper{% endblock %}
+{% block main %}
+<section class="page am-calibrate" data-plan="{{ plan.id }}" data-w="{{ plan.w }}" data-h="{{ plan.h }}"
+  data-img="{{ '/airmapper/plan/' ~ plan.id ~ '/image' if plan.file else '' }}">
+  <h1>{{ icon("plan", "ico h-ico") }} {{ plan.name }}</h1>
+  <p class="dim small sub">{% if plan.m_per_px %}Now {{ (plan.w * plan.m_per_px) | round(1) }} × {{ (plan.h * plan.m_per_px) | round(1) }} m.{% else %}<span class="warn">Not calibrated yet.</span>{% endif %}
+    Click (or move the cursor with the arrows and press <kbd>Enter</kbd>) on two points whose real distance you know — the ends of a wall, a doorway — then type the distance.</p>
+  <div class="am-wrap">
+    <canvas id="am-canvas" tabindex="0" aria-label="floor plan: pick two points"></canvas>
+    <aside class="am-side">
+      <form class="stack" hx-post="/airmapper/plan/{{ plan.id }}/calibrate" hx-target="#cal-msg">
+        <input type="hidden" name="x1" id="x1"><input type="hidden" name="y1" id="y1">
+        <input type="hidden" name="x2" id="x2"><input type="hidden" name="y2" id="y2">
+        <p id="cal-points">No points yet.</p>
+        <label><span>Real distance between them (m)</span> <input name="dist_m" id="dist" type="number" min="0.1" max="10000" step="0.01" size="7"></label>
+        <button class="btn">{{ icon("save") }} Calibrate from points</button>
+      </form>
+      <form class="stack" hx-post="/airmapper/plan/{{ plan.id }}/calibrate" hx-target="#cal-msg">
+        <label><span>…or the plan’s full width (m)</span> <input name="width_m" type="number" min="1" max="10000" step="0.1" size="7"></label>
+        <button class="btn btn-alt">{{ icon("save") }} Calibrate from width</button>
+      </form>
+      <div id="cal-msg"></div>
+      <a class="btn btn-alt" href="/s/airmapper?v=plans">{{ icon("plan") }} Back to floor plans</a>
+    </aside>
+  </div>
+</section>
+<script type="module" src="/static/js/calibrate.js"></script>
+{% endblock %}
+{% block keyhints %}<kbd>←↑→↓</kbd> move (<kbd>Shift</kbd> fine) · <kbd>Enter</kbd> set point · <kbd>Tab</kbd> to the form · <kbd>Esc</kbd> back{% endblock %}

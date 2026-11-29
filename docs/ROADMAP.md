@@ -60,7 +60,7 @@
 | 4 | Cloud sync v1 | Worker + D1 + migrations + Actions deploy, enroll, sync, config pull, Access JWT check, usage meter + back-off, retention cron, basic dashboard | done (deployed 2026-11-28 to netcaliper.supertechguy.net behind Access; uConsole enrolled and syncing; findings show the SSID/BSSID they refer to) |
 | 5 | Discovery | ARP/ICMP/mDNS/SSDP/NetBIOS/LLDP, SNMP v1/2c/3, OUI DB, classification, topology, problem detection | done (uConsole on a real /24: ~62 hosts named, vendored and placed on switch ports, LLDP to the gateway, SNMP v2c poll of the core switch under an engagement, inferred FDB link in the topology, synced to the cloud; netns test as root for mDNS/SSDP/NBNS/SNMP v2c+v3 and agent scope refusals. SNMP v3 against a real agent and the problem rules verified on mock/netns only) |
 | 6 | Security | engagements + audit UI, scope guard, nmap + NSE + CVE enrichment, policy engine, rogue detection, wireless posture, segmentation, inventory export | done (verified on the uConsole on a real LAN 2026-11-28 — quick/standard scans, NVD + KEV, posture, baseline + rogue check, engagement module limits; dashboard policy → device pull verified 2026-11-29) |
-| 7 | AirMapper | floor plans, walk-and-click survey (passive/active), heatmaps, survey sync + dashboard viewer | in progress (survey session, mock office world, heatmap maths + shared vector, cloud survey sync, floor plan decode + USB import) |
+| 7 | AirMapper | floor plans, walk-and-click survey (passive/active), heatmaps, survey sync + dashboard viewer | in progress (survey session, mock office world, heatmap maths + shared vector, cloud survey sync, floor plan decode + USB import, device AirMapper screens) |
 | 8 | RF & BLE | BLE discovery/locate, nRF24 2.4 GHz sweep + MouseJack detection, rtl_433 inventory, rtl_power sweeps | planned |
 | 9 | Perf, capture, reports | iperf3 + reflector/peer mode, path analysis, packet capture, HTML/PDF reports (device + cloud share links) | planned |
 | 10 | Future hardware hooks | probe + PoE driver interfaces finalized, USB CDC JSON-lines protocol spec, firmware-side reference in `hardware/` | planned |
@@ -107,7 +107,7 @@
 | Client discovery, AP↔client association | E | `wifi.clients` | monitor radio (MT7610U) | 3 | done (headers only; deauth-flood finding) |
 | Locate (Geiger counter + tone): AP / client / BLE | E | `wifi.locate`, `ble.locate` | radio / BLE | 3 / 8 | Wi-Fi done (AP + client, meter + Web Audio clicks); BLE Phase 8 |
 | 6 GHz / 802.11ax scanning | E | `wifi.scan` | MT7921AU | 3 | stub (auto-detect) |
-| AirMapper: floor plan, walk-and-click, heatmaps (RSSI/SNR/co-chan/per-AP/rate) | E | `survey.*` | any radio | 7 | in progress (session + heatmap core) |
+| AirMapper: floor plan, walk-and-click, heatmaps (RSSI/SNR/co-chan/per-AP/rate) | E | `survey.*` | any radio | 7 | in progress (device screens: plans, calibration, point + walk recorder, heatmap layers, PNG/CSV export; verified on mock) |
 | AirMapper active mode | E | `survey.active` | test-wifi radio | 7 | in progress (link + ping + roams on mock) |
 | GPS outdoor survey | E | `survey.gps` | GPS | 7+ | stub |
 | 2.4 GHz spectrum (activity only, nRF24 RPD — not calibrated dBm) | E | `rf.spectrum24` | nRF24LU1+ | 8 | planned |
@@ -143,7 +143,7 @@
 | Remote view + control (VNC) | E | installer (`--vnc`) | — | 1 | done |
 | Test plane: auto-placement of test interfaces in `ncal-test`, hotplug | X | `core.testplane`, helper, agent | — | 1 | done |
 | Power saving: dim 9 min → backlight off 10 min (configurable, optional shorter on battery), wake on any key/trackball/VNC input with the waking input swallowed, status polling paused while dark | X | installer (`kiosk-display`, swayidle), `web` | backlight | 1 | done |
-| Keep screen awake during long jobs (surveys, long tests) | X | UI wake lock / idle inhibit | — | 7 | planned |
+| Keep screen awake during long jobs (surveys, long tests) | X | UI wake lock / idle inhibit | — | 7 | in progress (Screen Wake Lock on the survey page; to verify under cage/swayidle) |
 | Boot splash | X | installer | uConsole | 2 | done (Plymouth theme, verified on the uConsole boot) |
 | Remote browser access (login + TLS on mgmt) | E | `web` | — | 4 | done (HTTPS :8443, scrypt password, sessions, throttling; verified on the uConsole) |
 | HTML + PDF per-run and per-site reports | E/C | `reports` | — | 9 | planned |
