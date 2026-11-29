@@ -18,6 +18,7 @@ dependencies = [
   "python-multipart>=0.0.9",  # Apache-2.0: form posts (FastAPI)
   "dpkt>=1.9.8",  # BSD-3-Clause: packet building/parsing (replaces scapy, which is GPL-2.0-only)
   "cryptography>=41",  # Apache-2.0 OR BSD-3-Clause: AES-CFB for SNMPv3 privacy only
+  "pillow>=10.4",  # MIT-CMU (HPND): AirMapper floor plan decode/downscale only
 ]
 
 [project.optional-dependencies]

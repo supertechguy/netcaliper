@@ -164,12 +164,20 @@ def _daemon_logging() -> None:
 
 
 def cmd_helper(args: argparse.Namespace) -> int:
+    import pwd
+
     from ..helper.ops import Ops
     from ..helper.server import build_server
 
     _daemon_logging()
     settings = load_settings()
-    server = build_server(Ops(settings.test_netns), settings.helper_socket, args.service_user)
+    owner = None
+    try:
+        pw = pwd.getpwnam(args.service_user)
+        owner = (pw.pw_uid, pw.pw_gid)  # USB imports are handed to core as its own files
+    except KeyError:
+        pass
+    server = build_server(Ops(settings.test_netns, owner=owner), settings.helper_socket, args.service_user)
     asyncio.run(server.serve_forever())
     return 0
 

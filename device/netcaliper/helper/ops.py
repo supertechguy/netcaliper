@@ -67,7 +67,10 @@ class Ops:
         nm_conf: Path = NM_CONF,
         netns_dir: Path = Path("/run/netns"),
         default_routes: Callable[[], set[str]] = default_route_ifaces,
+        owner: tuple[int, int] | None = None,
     ) -> None:
+        from .usb import UsbOps
+
         if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", netns):
             raise ValueError(f"bad netns name {netns!r}")
         self.netns = netns
@@ -76,6 +79,7 @@ class Ops:
         self.nm_conf = nm_conf
         self.netns_dir = netns_dir
         self.default_routes = default_routes
+        self.usb = UsbOps(runner, sysfs, owner=owner)
 
     async def _must(self, argv: list[str]) -> str:
         rc, out, err = await self.run(argv)

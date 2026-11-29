@@ -86,7 +86,7 @@ fi
 # ------------------------------------------------------------------ packages
 
 PKGS=(iproute2 iw ethtool wpasupplicant nftables curl openssl python3 python3-venv
-	nmap arp-scan tcpdump tshark iperf3 rtl-sdr rtl-433 bluez)
+	nmap arp-scan tcpdump tshark iperf3 rtl-sdr rtl-433 bluez poppler-utils)
 [[ $KIOSK == 1 ]] && PKGS+=(cage chromium wlr-randr kbd swayidle fonts-dejavu-core)
 [[ $VNC == 1 ]] && PKGS+=(wayvnc)
 

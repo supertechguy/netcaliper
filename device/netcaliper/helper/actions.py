@@ -50,8 +50,31 @@ class SetRegdomain(_Action):
     country: CountryCode
 
 
+class UsbList(_Action):
+    """AirMapper: list floor-plan images/PDFs on removable USB partitions (mounted read-only, briefly)."""
+
+    action: Literal["usb.list"] = "usb.list"
+
+
+class UsbImport(_Action):
+    """Copy one listed file into /run/netcaliper/import/ for core (see helper/usb.py for the limits).
+    `path` is re-validated component by component and opened without following symlinks."""
+
+    action: Literal["usb.import"] = "usb.import"
+    dev: Annotated[str, StringConstraints(pattern=r"^sd[a-z]{1,2}[0-9]{0,2}$")]
+    path: Annotated[str, StringConstraints(min_length=1, max_length=520)]
+
+
 Action = Annotated[
-    Ping | SetNmUnmanaged | MoveToTestNs | ReleaseFromTestNs | SetRegdomain,
+    Ping | SetNmUnmanaged | MoveToTestNs | ReleaseFromTestNs | SetRegdomain | UsbList | UsbImport,
     Field(discriminator="action"),
 ]
-ACTIONS: tuple[type[_Action], ...] = (Ping, SetNmUnmanaged, MoveToTestNs, ReleaseFromTestNs, SetRegdomain)
+ACTIONS: tuple[type[_Action], ...] = (
+    Ping,
+    SetNmUnmanaged,
+    MoveToTestNs,
+    ReleaseFromTestNs,
+    SetRegdomain,
+    UsbList,
+    UsbImport,
+)

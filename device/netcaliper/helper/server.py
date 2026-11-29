@@ -19,6 +19,8 @@ from .actions import (
     ReleaseFromTestNs,
     SetNmUnmanaged,
     SetRegdomain,
+    UsbImport,
+    UsbList,
 )
 from .ops import OpError, Ops
 
@@ -38,6 +40,10 @@ async def execute(ops: Ops, action: Action) -> Any:
             return await ops.move_out(mac)
         case SetRegdomain(country=cc):
             return await ops.set_regdomain(cc)
+        case UsbList():
+            return await ops.usb.list_files()
+        case UsbImport(dev=dev, path=path):
+            return await ops.usb.import_file(dev, path)
     raise RpcError("unknown_action", type(action).__name__)  # pragma: no cover - exhaustive
 
 

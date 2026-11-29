@@ -20,7 +20,16 @@ from netcaliper.net.survey import SurveySession
 from netcaliper.net.wifi_base import WifiCreds
 
 OUT = Path(__file__).parent / "fixtures" / "heatmap_vector.json"
-QUERIES = [(2.0, 2.0), (8.0, 7.0), (14.5, 9.25), (20.0, 12.0), (26.0, 18.0), (31.0, 7.0), (38.0, 24.0), (39.5, 0.5)]
+QUERIES = [
+    (2.0, 2.0),
+    (8.0, 7.0),
+    (14.5, 9.25),
+    (20.0, 12.0),
+    (26.0, 18.0),
+    (31.0, 7.0),
+    (38.0, 24.0),
+    (39.5, 0.5),
+]
 CASES: list[tuple[str, dict[str, Any]]] = [
     ("signal", {}),
     ("signal", {"ssids": ["CorpNet"], "band": "5"}),
@@ -37,7 +46,9 @@ CASES: list[tuple[str, dict[str, Any]]] = [
 async def build() -> dict[str, Any]:
     net = MockNet(seed=11)
     net.delay = 0
-    s = SurveySession(net, "active", ["wlan0", "wlan1"], "wlan1", WifiCreds(ssid="CorpNet", passphrase="x" * 10))
+    s = SurveySession(
+        net, "active", ["wlan0", "wlan1"], "wlan1", WifiCreds(ssid="CorpNet", passphrase="x" * 10)
+    )
     await s.start()
     rows = []
     seq = 0
@@ -46,7 +57,9 @@ async def build() -> dict[str, Any]:
             net.survey_pos = (float(x), y)
             seq += 1
             rows.append(SampleRow(seq, float(x), y, "", "point", None, await s.sample()))
-    body = aggregate(Plan("p", "office", None, 400, 250, 0.1), rows, {"ssids": ["CorpNet"], "preset": "voice"})
+    body = aggregate(
+        Plan("p", "office", None, 400, 250, 0.1), rows, {"ssids": ["CorpNet"], "preset": "voice"}
+    )
     cases = []
     for layer, f in CASES:
         fld = hm.Field(body, layer, f)

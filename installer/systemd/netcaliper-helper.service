@@ -15,6 +15,8 @@ UMask=0077
 NoNewPrivileges=yes
 ProtectHome=yes
 PrivateTmp=yes
+# USB floor-plan import mounts sticks read-only in this unit's own mount namespace; never host-wide.
+PrivateMounts=yes
 ProtectSystem=full
 ReadWritePaths=-/etc/NetworkManager/conf.d /run/netcaliper
 ProtectKernelModules=yes
@@ -24,7 +26,8 @@ ProtectHostname=yes
 RestrictRealtime=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
-# ip netns exec needs SYS_ADMIN (setns + sysfs remount); chown/chmod of the socket.
+# ip netns exec needs SYS_ADMIN (setns + sysfs remount; also mount/umount of a USB stick);
+# chown/chmod of the socket and of imported files.
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_ADMIN CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE
 
 [Install]

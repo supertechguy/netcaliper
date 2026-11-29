@@ -237,7 +237,15 @@ async def test_netns_up_down(ops: tuple[Ops, FakeRunner], tmp_path: Path) -> Non
 async def test_helper_handlers_validate_before_acting(ops: tuple[Ops, FakeRunner]) -> None:
     o, run = ops
     h = helper_handlers(o)
-    assert set(h) == {"ping", "nm.set_unmanaged", "plane.move_in", "plane.move_out", "wifi.set_regdomain"}
+    assert set(h) == {
+        "ping",
+        "nm.set_unmanaged",
+        "plane.move_in",
+        "plane.move_out",
+        "wifi.set_regdomain",
+        "usb.list",  # Phase 7: AirMapper floor plans from a USB stick (helper/usb.py)
+        "usb.import",
+    }
     with pytest.raises(RpcError) as e:
         await h["plane.move_in"]({"mac": "eth1"}, None)
     assert e.value.code == "invalid" and run.calls == []
