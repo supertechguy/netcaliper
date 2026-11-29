@@ -6,7 +6,7 @@
 //    when it finishes, so it is upserted — only by the device that created it).
 //  * usage_meter is bumped once per request with the rows this request actually wrote.
 //  * device_id / site_id come from the token, never from the payload.
-import type { AuditEntry, Finding, RecordKind, TestResult, TestRun } from "./records.gen";
+import type { AuditEntry, Finding, RecordKind, Survey, TestResult, TestRun } from "./records.gen";
 import { SCHEMA_VERSIONS } from "./records.gen";
 import { HttpError, nowIso, readBody, utcDay, UUID_RE, type Env } from "./util";
 import type { Device } from "./device";
@@ -49,6 +49,14 @@ const TABLES: Record<RecordKind, Table> = {
     sql: "INSERT INTO audit_log(id, device_id, ts, actor, action, engagement_id, detail, prev_hash, hash) VALUES ",
     cols: 9,
     conflict: " ON CONFLICT(id) DO NOTHING",
+  },
+  survey: {
+    sql: "INSERT INTO surveys(id, device_id, site_id, floorplan_id, name, mode, created_at, updated_at, ended_at, clock_synced, body, received_at) VALUES ",
+    cols: 12,
+    conflict:
+      " ON CONFLICT(id) DO UPDATE SET name = excluded.name, floorplan_id = excluded.floorplan_id," +
+      " updated_at = excluded.updated_at, ended_at = excluded.ended_at, clock_synced = excluded.clock_synced," +
+      " body = excluded.body, received_at = excluded.received_at WHERE surveys.device_id = excluded.device_id",
   },
 };
 // Priority when the budget is nearly used up: only these are still accepted.
@@ -138,6 +146,28 @@ function toRow(r: WireRecord, dev: Device, received: string, size: number): Row 
       // ts kept verbatim: it's part of the hashed body, so the chain can be re-verified here.
       return [r.id, dev.id, x.ts, x.actor, x.action, x.engagement_id ?? null, json(x.detail), x.prev_hash, x.hash];
     }
+    case "survey": {
+      const x = d as unknown as Survey;
+      if (!str(x.name, 80) || (x.mode !== "passive" && x.mode !== "active")) return "bad fields";
+      if (!(x.floorplan_id == null || (typeof x.floorplan_id === "string" && UUID_RE.test(x.floorplan_id))))
+        return "bad floorplan_id";
+      if (!iso(x.created_at) || !iso(x.updated_at) || !(x.ended_at == null || iso(x.ended_at))) return "bad timestamps";
+      if (!optStr(x.site_id, 64) || !obj(x.body)) return "bad fields";
+      return [
+        r.id,
+        dev.id,
+        dev.site_id ?? x.site_id ?? null,
+        x.floorplan_id ?? null,
+        x.name,
+        x.mode,
+        normIso(x.created_at),
+        normIso(x.updated_at),
+        x.ended_at ? normIso(x.ended_at) : null,
+        x.clock_synced ? 1 : 0,
+        json(x.body),
+        received,
+      ];
+    }
     default:
       return "unknown kind";
   }
@@ -221,7 +251,7 @@ export async function handleSync(req: Request, env: Env, dev: Device): Promise<R
   // Build multi-row statements; stop when the statement budget is used up (rest: not acked).
   const stmts: D1PreparedStatement[] = [];
   const acked: string[] = [];
-  const order: RecordKind[] = ["audit", "finding", "test_run", "test_result"];
+  const order: RecordKind[] = ["audit", "finding", "test_run", "test_result", "survey"];
   outer: for (const kind of order) {
     const g = byKind.get(kind);
     if (!g) continue;

@@ -32,6 +32,7 @@ from .wifi_base import (
     WifiConnectResult,
     WifiCreds,
     WifiEvent,
+    WifiLink,
     freq_to_channel,
 )
 
@@ -284,31 +285,23 @@ class WifiReal:
             res.connect_ms = round((marks["connected"] - first) * 1000, 1) if first else None
             res.total_ms = round((marks["connected"] - t0) * 1000, 1)
             st = wpa.kv(await sup.ctrl.request("STATUS"))
-            sig = wpa.kv(await sup.ctrl.request("SIGNAL_POLL"))
-            res.bssid, res.key_mgmt, res.pairwise = (
-                st.get("bssid"),
-                st.get("key_mgmt"),
-                st.get("pairwise_cipher"),
-            )
+            res.key_mgmt, res.pairwise = st.get("key_mgmt"), st.get("pairwise_cipher")
             res.generation = st.get("wifi_generation")
-            if f := st.get("freq"):
-                res.freq, res.channel = int(f), freq_to_channel(int(f))
-            rssi = sig.get("RSSI", "")
-            res.signal_dbm = int(rssi) if rssi.lstrip("-").isdigit() and int(rssi) < 0 else None
-            if res.signal_dbm is None:  # some drivers (rtl8192cu) report nonsense: use the BSS entry
-                with contextlib.suppress(Exception):
-                    dump = await nl80211.scan_dump(socket.if_nametoindex(ifname))
-                    hit = next((b for b in dump if b["bssid"] == res.bssid and b["signal_dbm"]), None)
-                    res.signal_dbm = round(hit["signal_dbm"]) if hit else None
-            noise = sig.get("NOISE", "")
-            res.noise_dbm = int(noise) if noise.lstrip("-").isdigit() and int(noise) < 0 else None
-            res.tx_rate_mbps = float(sig["LINKSPEED"]) if sig.get("LINKSPEED", "").isdigit() else None
-            res.width = sig.get("WIDTH")
+            lk = await _link(sup, ifname, st)
+            res.bssid, res.freq, res.channel = lk.bssid, lk.freq, lk.channel
+            res.signal_dbm, res.noise_dbm = lk.signal_dbm, lk.noise_dbm
+            res.tx_rate_mbps, res.width = lk.tx_rate_mbps, lk.width
             self._sup[ifname] = sup
             return res
         except BaseException:
             await sup.stop()
             raise
+
+    async def wifi_link(self, ifname: str) -> WifiLink:
+        sup = self._sup.get(ifname)
+        if sup is None:
+            return WifiLink(connected=False)
+        return await _link(sup, ifname)
 
     async def wifi_disconnect(self, ifname: str) -> None:
         sup = self._sup.pop(ifname, None)
@@ -409,6 +402,31 @@ class WifiReal:
                     if f and f.addr2 == mac and f.signal_dbm is not None:
                         out.append(Sample(t_ms=round(t - t0, 1), signal_dbm=f.signal_dbm))
         return out
+
+
+def _neg_int(v: str | None) -> int | None:
+    return int(v) if v and v.lstrip("-").isdigit() and int(v) < 0 else None
+
+
+async def _link(sup: wpa.Supplicant, ifname: str, st: dict[str, str] | None = None) -> WifiLink:
+    if st is None:  # polling (connect passes the STATUS it read right after CTRL-EVENT-CONNECTED)
+        st = wpa.kv(await sup.ctrl.request("STATUS"))
+        if st.get("wpa_state") != "COMPLETED":
+            return WifiLink(connected=False, ssid=st.get("ssid"))
+    sig = wpa.kv(await sup.ctrl.request("SIGNAL_POLL"))
+    lk = WifiLink(connected=True, bssid=st.get("bssid"), ssid=st.get("ssid"))
+    if (f := st.get("freq")) and f.isdigit():
+        lk.freq, lk.channel = int(f), freq_to_channel(int(f))
+    lk.signal_dbm = _neg_int(sig.get("RSSI"))
+    if lk.signal_dbm is None:  # some drivers (rtl8192cu) report nonsense: use the BSS entry
+        with contextlib.suppress(Exception):
+            dump = await nl80211.scan_dump(socket.if_nametoindex(ifname))
+            hit = next((b for b in dump if b["bssid"] == lk.bssid and b["signal_dbm"]), None)
+            lk.signal_dbm = round(hit["signal_dbm"]) if hit else None
+    lk.noise_dbm = _neg_int(sig.get("NOISE"))
+    lk.tx_rate_mbps = float(sig["LINKSPEED"]) if sig.get("LINKSPEED", "").isdigit() else None
+    lk.width = sig.get("WIDTH")
+    return lk
 
 
 def _account(f: dot11.Frame, res: MonitorResult, clients: dict[str, Client]) -> None:

@@ -82,6 +82,23 @@ class AuditEntry(Record):
     hash: str = ""
 
 
+class Survey(Record):
+    """An AirMapper survey, grid-aggregated (raw samples stay on the device). Re-sent as it grows.
+    The floor plan image travels separately (`PUT /api/v1/floorplans/{id}`), never in this record."""
+
+    KIND = "survey"
+    SYNC_PRIORITY = 2
+    site_id: str | None = None
+    floorplan_id: str | None = None
+    name: str = Field(max_length=80)
+    mode: Literal["passive", "active"] = "passive"
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+    ended_at: datetime | None = None
+    clock_synced: bool = False
+    body: dict[str, Any] = Field(default_factory=dict)  # see core/survey.py aggregate()
+
+
 TestResult.model_rebuild()
 
-RECORD_TYPES: tuple[type[Record], ...] = (TestRun, TestResult, Finding, AuditEntry)
+RECORD_TYPES: tuple[type[Record], ...] = (TestRun, TestResult, Finding, AuditEntry, Survey)

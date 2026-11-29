@@ -166,6 +166,20 @@ class Sample(BaseModel):
     signal_dbm: float
 
 
+class WifiLink(BaseModel):
+    """The current association of a connected radio (wpa_supplicant STATUS + SIGNAL_POLL)."""
+
+    connected: bool
+    bssid: str | None = None
+    ssid: str | None = None
+    freq: int | None = None
+    channel: int | None = None
+    signal_dbm: int | None = None
+    noise_dbm: int | None = None
+    tx_rate_mbps: float | None = None
+    width: str | None = None
+
+
 @runtime_checkable
 class TestWifi(Protocol):
     async def wifi_scan(
@@ -184,3 +198,4 @@ class TestWifi(Protocol):
     async def wifi_sample(
         self, ifname: str, mac: str, freq: int, duration_s: float = 0.5
     ) -> list[Sample]: ...
+    async def wifi_link(self, ifname: str) -> WifiLink: ...

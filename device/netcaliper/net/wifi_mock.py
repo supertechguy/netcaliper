@@ -5,6 +5,7 @@ through the real decoder, so mock scans exercise the same parsing as hardware sc
 from __future__ import annotations
 
 import asyncio
+import math
 import random
 import struct
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from .wifi_base import (
     WifiConnectResult,
     WifiCreds,
     WifiEvent,
+    WifiLink,
     freq_to_channel,
 )
 
@@ -84,6 +86,51 @@ DEFAULT_APS = [
     MockAp("a0:63:91:5a:11:21", "", 11, -77, (2,), k=False, v=False),
     MockAp("f2:9c:12:00:00:44", "Printer-Setup", 6, -80, (), k=False, v=False),
 ]
+# AirMapper survey world: a synthetic 40 x 25 m office. Each radio has a position (m); signals follow
+# log-distance path loss with a loss per wall crossed. Used only when `survey_pos` is set.
+SURVEY_SIZE_M = (40.0, 25.0)
+AP_POS: dict[str, tuple[float, float]] = {
+    "44:d9:e7:10:00:01": (8.0, 7.0),  # AP 1: CorpNet 2.4 + 5 GHz and CorpGuest share one radio site
+    "44:d9:e7:10:00:02": (8.0, 7.0),
+    "46:d9:e7:10:00:01": (8.0, 7.0),
+    "44:d9:e7:20:00:01": (31.0, 7.0),  # AP 2
+    "44:d9:e7:20:00:02": (31.0, 7.0),
+    "44:d9:e7:30:00:01": (20.0, 20.0),  # AP 3 (802.1X)
+    "a0:63:91:5a:11:20": (-6.0, 30.0),  # the neighbours, outside the building
+    "a0:63:91:5a:11:21": (46.0, -4.0),
+    "f2:9c:12:00:00:44": (36.0, 22.0),
+}
+WALLS: list[tuple[tuple[float, float], tuple[float, float]]] = [
+    ((20.0, 0.0), (20.0, 11.0)),  # between the two open-plan areas
+    ((0.0, 14.0), (17.0, 14.0)),  # corridor wall, door gap 17-23 m
+    ((23.0, 14.0), (40.0, 14.0)),
+    ((12.0, 14.0), (12.0, 25.0)),  # meeting rooms
+    ((28.0, 14.0), (28.0, 25.0)),
+]
+
+
+Pt = tuple[float, float]
+
+
+def _crosses(p: Pt, q: Pt, a: Pt, b: Pt) -> bool:
+    def side(o: Pt, u: Pt, v: Pt) -> float:
+        return (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0])
+
+    return side(p, q, a) * side(p, q, b) < 0 and side(a, b, p) * side(a, b, q) < 0
+
+
+def survey_signal(ap: MockAp, pos: tuple[float, float]) -> float | None:
+    """Expected dBm of `ap` at `pos`, or None when below what a radio would decode."""
+    where = AP_POS.get(ap.bssid)
+    if where is None:
+        return None
+    d = max(1.0, math.dist(where, pos))
+    five = ap.channel > 14
+    walls = sum(_crosses(where, pos, a, b) for a, b in WALLS)
+    dbm = (-36.0 if five else -30.0) - 10 * 3.0 * math.log10(d) - walls * (6.0 if five else 4.0)
+    return dbm if dbm >= -92 else None
+
+
 BAD_PASSPHRASE = "wrong-password"  # noqa: S105 - the mock's "wrong key" trigger
 
 
@@ -98,6 +145,13 @@ class WifiMock:
         self.wifi_aps = list(aps if aps is not None else DEFAULT_APS)
         self._assoc = {}
         self.deauth_flood = deauth_flood
+        self.survey_pos: tuple[float, float] | None = None  # AirMapper: where the mock "device" stands
+
+    def _signal(self, ap: MockAp) -> float | None:
+        if self.survey_pos is None:
+            return self._jitter(ap.signal)
+        dbm = survey_signal(ap, self.survey_pos)
+        return None if dbm is None else round(dbm + self.rnd.uniform(-2, 2), 1)
 
     async def _wait(self) -> None: ...  # provided by MockNet
 
@@ -112,12 +166,15 @@ class WifiMock:
         for ap in self.wifi_aps:
             if freqs and _freq(ap.channel) not in freqs:
                 continue
+            sig = self._signal(ap)
+            if sig is None:
+                continue
             b = ie.decode(
                 ap.bssid,
                 _freq(ap.channel),
                 ap.ies(),
                 capability=0x0431 if ap.akms else 0x0421,
-                signal_dbm=self._jitter(ap.signal),
+                signal_dbm=sig,
                 beacon_interval=100,
                 seen_ms_ago=120,
             )
@@ -153,8 +210,9 @@ class WifiMock:
                 for a in self.wifi_aps
                 if a.ssid == creds.ssid and (not creds.bssid or a.bssid == creds.bssid)
             ),
-            key=lambda a: -a.signal,
+            key=lambda a: -(self._signal(a) or -999),
         )
+        aps = [a for a in aps if self._signal(a) is not None]
         res = WifiConnectResult(ok=False, ssid=creds.ssid)
         if not aps:
             res.reason = res.error = "NETWORK_NOT_FOUND"
@@ -221,6 +279,35 @@ class WifiMock:
 
     async def wifi_disconnect(self, ifname: str) -> None:
         self._assoc.pop(ifname, None)
+
+    async def wifi_link(self, ifname: str) -> WifiLink:
+        ap = self._assoc.get(ifname)
+        if ap is None:
+            return WifiLink(connected=False)
+        cur = self._signal(ap)
+        # roam like a client would: the current AP is weak and another one is clearly better
+        others = [(self._signal(a), a) for a in self.wifi_aps if a.ssid == ap.ssid and a is not ap]
+        best = max(((s, a) for s, a in others if s is not None), default=None, key=lambda t: t[0])
+        if best and (cur is None or (cur < -70 and best[0] >= cur + 8)):
+            ap, cur = best[1], best[0]
+            self._assoc[ifname] = ap
+        if cur is None:
+            self._assoc.pop(ifname, None)
+            return WifiLink(connected=False, ssid=ap.ssid)
+        five = ap.channel > 14
+        snr = cur - (-101 if five else -95)
+        rate = round(min(866.7 if five else 144.4, max(6.5, snr * (14 if five else 3.6))), 1)
+        return WifiLink(
+            connected=True,
+            bssid=ap.bssid,
+            ssid=ap.ssid,
+            freq=_freq(ap.channel),
+            channel=ap.channel,
+            signal_dbm=round(cur),
+            noise_dbm=-101 if five else -95,
+            tx_rate_mbps=rate,
+            width=f"{ap.width} MHz",
+        )
 
     async def wifi_monitor(
         self, ifname: str, duration_s: float, freqs: list[int] | None = None

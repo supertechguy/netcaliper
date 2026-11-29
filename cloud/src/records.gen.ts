@@ -28,6 +28,26 @@ export interface Finding {
   title: string;
 }
 
+// ---- survey (schema_version 1)
+/**
+ * An AirMapper survey, grid-aggregated (raw samples stay on the device). Re-sent as it grows.
+ * The floor plan image travels separately (`PUT /api/v1/floorplans/{id}`), never in this record.
+ */
+export interface Survey {
+  body?: {
+    [k: string]: unknown;
+  };
+  clock_synced?: boolean;
+  created_at?: string;
+  ended_at?: string | null;
+  floorplan_id?: string | null;
+  id?: string;
+  mode?: "passive" | "active";
+  name: string;
+  site_id?: string | null;
+  updated_at?: string;
+}
+
 // ---- test_result (schema_version 1)
 export interface TestResult {
   artifacts?: ArtifactRef[];
@@ -70,5 +90,5 @@ export interface TestRun {
 }
 
 
-export const SCHEMA_VERSIONS = {"audit":1,"finding":1,"test_result":1,"test_run":1} as const;
+export const SCHEMA_VERSIONS = {"audit":1,"finding":1,"survey":1,"test_result":1,"test_run":1} as const;
 export type RecordKind = keyof typeof SCHEMA_VERSIONS;

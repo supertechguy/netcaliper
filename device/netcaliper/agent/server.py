@@ -127,6 +127,57 @@ def make_handlers(netns: str, sysfs: Path = Path("/sys"), net: TestNet | None = 
         await test_net.release(ifname)
         return {"ok": True}
 
+    survey: dict[str, Any] = {"session": None}
+
+    async def survey_start(params: dict[str, Any], peer: Peer) -> Any:
+        """AirMapper: open a survey session (active mode connects the test radio and keeps it)."""
+        from ..net.survey import SurveySession
+        from ..net.wifi_base import WifiCreds
+
+        wifi_net()
+        mode = params.get("mode")
+        if mode not in ("passive", "active"):
+            raise RpcError("bad_request", "invalid mode")
+        raw = params.get("scan_ifnames") or []
+        if not isinstance(raw, list) or len(raw) > 4:
+            raise RpcError("bad_request", "invalid scan radios")
+        scan = [_iface(i, wireless=True) for i in raw]
+        test = _iface(params.get("test_ifname"), wireless=True) if mode == "active" else None
+        creds = None
+        if mode == "active":
+            try:
+                creds = WifiCreds.model_validate(params.get("creds") or {})
+            except ValidationError as e:
+                raise RpcError("bad_request", f"invalid network: {e.error_count()} errors") from e
+        if survey["session"] is not None:
+            await survey["session"].end()
+        sess = SurveySession(test_net, mode, scan, test, creds)
+        try:
+            out = await sess.start()
+        except RuntimeError as e:
+            raise RpcError("unavailable", str(e)) from e
+        survey["session"] = sess if out.get("ok") else None
+        return out
+
+    async def survey_sample(params: dict[str, Any], peer: Peer) -> Any:
+        sess = survey["session"]
+        if sess is None:
+            raise RpcError("unavailable", "no survey in progress")
+        freqs = params.get("freqs") or []
+        if (
+            not isinstance(freqs, list)
+            or len(freqs) > 64
+            or not all(isinstance(f, int) and 2400 <= f <= 7125 for f in freqs)
+        ):
+            raise RpcError("bad_request", "invalid freqs")
+        return await sess.sample(freqs)
+
+    async def survey_end(params: dict[str, Any], peer: Peer) -> Any:
+        sess, survey["session"] = survey["session"], None
+        if sess is not None:
+            await sess.end()
+        return {"ok": True}
+
     def wifi_net() -> TestWifi:
         if not isinstance(test_net, TestWifi):
             raise RpcError("unavailable", "no Wi-Fi support in this test plane")
@@ -177,6 +228,9 @@ def make_handlers(netns: str, sysfs: Path = Path("/sys"), net: TestNet | None = 
         "module.run": module_run,
         "wifi.sample": wifi_sample,
         "wifi.end": wifi_end,
+        "survey.start": survey_start,
+        "survey.sample": survey_sample,
+        "survey.end": survey_end,
     }
 
 

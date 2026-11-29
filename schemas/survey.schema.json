@@ -1,0 +1,90 @@
+{
+  "additionalProperties": false,
+  "description": "An AirMapper survey, grid-aggregated (raw samples stay on the device). Re-sent as it grows.\nThe floor plan image travels separately (`PUT /api/v1/floorplans/{id}`), never in this record.",
+  "properties": {
+    "body": {
+      "additionalProperties": true,
+      "title": "Body",
+      "type": "object"
+    },
+    "clock_synced": {
+      "default": false,
+      "title": "Clock Synced",
+      "type": "boolean"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "ended_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ended At"
+    },
+    "floorplan_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Floorplan Id"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "mode": {
+      "default": "passive",
+      "enum": [
+        "passive",
+        "active"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 80,
+      "title": "Name",
+      "type": "string"
+    },
+    "site_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Site Id"
+    },
+    "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "title": "Survey",
+  "type": "object",
+  "x-netcaliper": {
+    "kind": "survey",
+    "schema_version": 1
+  }
+}

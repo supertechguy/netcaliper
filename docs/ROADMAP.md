@@ -43,6 +43,9 @@
 | 2026-11-28 | Rogue baseline (`known:` SSIDs → BSSIDs/OUIs + minimum security, DHCP servers, IPv6 routers, switches) lives in policy files and is merged across sources; no baseline → rogue check skipped, never "all clear" |
 | 2026-11-28 | Segmentation (ACTIVE): sources = native port / tagged VLAN / saved Wi-Fi network; each gets its own address and /32 routes to just the probe targets (the netns default route is never touched) and every probe socket is bound to the source interface. A TCP RST counts as not reachable. Only probe targets need engagement scope |
 | 2026-11-28 | SNMP credentials local only (`secrets.json`, ≤ 8, tried in order); results record only the label that answered |
+| 2026-11-29 | AirMapper heatmaps in our own code, not numpy/scipy: IDW (power 2, 8 m radius, nothing drawn > 5 m from a sample) over a grid-aggregated survey body, in `core/heatmap.py` and its JS twin `web/static/js/heatmap.js` (shared by the cloud dashboard); a shared vector keeps them equal |
+| 2026-11-29 | Raw survey samples stay on the device; the cloud gets a `survey` record (1 m grid of the strongest dBm per BSS, noise per band, active-mode link/ping, coverage summary; ≤ 512 KB, coarsened when bigger), re-sent at most every 10 min while it runs and at the end |
+| 2026-11-29 | Active survey holds the test radio on the saved network for the whole survey (link + 5 gateway pings per sample, roams recorded) and scans only on the other radios; throughput waits for iperf3 (Phase 9) |
 
 ## Phases
 
@@ -55,7 +58,7 @@
 | 4 | Cloud sync v1 | Worker + D1 + migrations + Actions deploy, enroll, sync, config pull, Access JWT check, usage meter + back-off, retention cron, basic dashboard | done (deployed 2026-11-28 to netcaliper.supertechguy.net behind Access; uConsole enrolled and syncing; findings show the SSID/BSSID they refer to) |
 | 5 | Discovery | ARP/ICMP/mDNS/SSDP/NetBIOS/LLDP, SNMP v1/2c/3, OUI DB, classification, topology, problem detection | done (uConsole on a real /24: ~62 hosts named, vendored and placed on switch ports, LLDP to the gateway, SNMP v2c poll of the core switch under an engagement, inferred FDB link in the topology, synced to the cloud; netns test as root for mDNS/SSDP/NBNS/SNMP v2c+v3 and agent scope refusals. SNMP v3 against a real agent and the problem rules verified on mock/netns only) |
 | 6 | Security | engagements + audit UI, scope guard, nmap + NSE + CVE enrichment, policy engine, rogue detection, wireless posture, segmentation, inventory export | done (verified on the uConsole on a real LAN 2026-11-28 — quick/standard scans, NVD + KEV, posture, baseline + rogue check, engagement module limits; dashboard policy → device pull verified 2026-11-29) |
-| 7 | AirMapper | floor plans, walk-and-click survey (passive/active), heatmaps, survey sync + dashboard viewer | planned |
+| 7 | AirMapper | floor plans, walk-and-click survey (passive/active), heatmaps, survey sync + dashboard viewer | in progress (survey session, mock office world, heatmap maths + shared vector, cloud survey sync) |
 | 8 | RF & BLE | BLE discovery/locate, nRF24 2.4 GHz sweep + MouseJack detection, rtl_433 inventory, rtl_power sweeps | planned |
 | 9 | Perf, capture, reports | iperf3 + reflector/peer mode, path analysis, packet capture, HTML/PDF reports (device + cloud share links) | planned |
 | 10 | Future hardware hooks | probe + PoE driver interfaces finalized, USB CDC JSON-lines protocol spec, firmware-side reference in `hardware/` | planned |
@@ -102,8 +105,8 @@
 | Client discovery, AP↔client association | E | `wifi.clients` | monitor radio (MT7610U) | 3 | done (headers only; deauth-flood finding) |
 | Locate (Geiger counter + tone): AP / client / BLE | E | `wifi.locate`, `ble.locate` | radio / BLE | 3 / 8 | Wi-Fi done (AP + client, meter + Web Audio clicks); BLE Phase 8 |
 | 6 GHz / 802.11ax scanning | E | `wifi.scan` | MT7921AU | 3 | stub (auto-detect) |
-| AirMapper: floor plan, walk-and-click, heatmaps (RSSI/SNR/co-chan/per-AP/rate) | E | `survey.*` | any radio | 7 | planned |
-| AirMapper active mode | E | `survey.active` | test-wifi radio | 7 | planned |
+| AirMapper: floor plan, walk-and-click, heatmaps (RSSI/SNR/co-chan/per-AP/rate) | E | `survey.*` | any radio | 7 | in progress (session + heatmap core) |
+| AirMapper active mode | E | `survey.active` | test-wifi radio | 7 | in progress (link + ping + roams on mock) |
 | GPS outdoor survey | E | `survey.gps` | GPS | 7+ | stub |
 | 2.4 GHz spectrum (activity only, nRF24 RPD — not calibrated dBm) | E | `rf.spectrum24` | nRF24LU1+ | 8 | planned |
 | 5/6 GHz spectrum | E | `rf.wideband` | HackRF or similar | — | stub (driver slot) |
