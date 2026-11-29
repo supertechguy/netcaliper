@@ -13,8 +13,8 @@
       {% elif cloud.last_ok %}<span class="st-pass">ok</span> <span class="dim">· last sync {{ cloud.last_ok }}{% if cloud.backoff_s %} · server asked to wait {{ cloud.backoff_s }} s{% endif %}</span>
       {% else %}<span class="dim">waiting for first sync…</span>{% endif %}
     </td></tr>
-    <tr><th>Config</th><td class="dim">{% if cloud.last_pull %}pulled {{ cloud.last_pull }}{% if cloud.profiles %} · profiles: {{ cloud.profiles | join(", ") }}{% endif %}{% else %}not pulled yet{% endif %}
-      {% for s in cloud.profiles_skipped %}<br><span class="warn">skipped {{ s }}</span>{% endfor %}</td></tr>
+    <tr><th>Config</th><td class="dim">{% if cloud.last_pull %}pulled {{ cloud.last_pull }}{% if cloud.profiles %} · profiles: {{ cloud.profiles | join(", ") }}{% endif %}{% if cloud.floorplans %} · floor plans: {{ cloud.floorplans | join(", ") }}{% endif %}{% else %}not pulled yet{% endif %}
+      {% for s in cloud.profiles_skipped + (cloud.floorplans_skipped or []) %}<br><span class="warn">skipped {{ s }}</span>{% endfor %}</td></tr>
     {% endif %}
     <tr><th>Queue</th><td>{{ pending }} record(s) waiting{% if rejected %} · <span class="warn">{{ rejected }} refused by the cloud</span>{% endif %}</td></tr>
   </table>

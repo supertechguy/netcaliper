@@ -29,17 +29,17 @@ const state = (t, cls = "") => { $("am-state").textContent = t; $("am-state").cl
 function filter() {
   const ssids = $("ssids").value.split(",").map((s) => s.trim()).filter(Boolean);
   const req = requirement();
-  return { ssids, band: $("band").value, bss_index: apIndex, min_dbm: req.min_dbm };
+  return { ssids, band: $("band").value, bss_index: data?.body ? aps(ssids)[apIndex] ?? -1 : -1, min_dbm: req.min_dbm };
 }
 const requirement = () => hm.PRESETS[$("preset").value] || hm.PRESETS.data;
 
-function aps() {
+function aps(ssids = filter().ssids) {
   // the APs the per-AP layer can step through: matching the network filter, strongest first
   if (!data?.body) return [];
-  const f = filter(), best = new Map();
+  const best = new Map();
   for (const c of data.body.cells) for (const [bi, dbm] of c.b) best.set(bi, Math.max(best.get(bi) ?? -999, dbm));
   return [...best.entries()]
-    .filter(([bi]) => !f.ssids.length || f.ssids.includes(data.body.bss[bi][1]))
+    .filter(([bi]) => !ssids.length || ssids.includes(data.body.bss[bi][1]))
     .sort((a, b) => b[1] - a[1]).map(([bi]) => bi);
 }
 

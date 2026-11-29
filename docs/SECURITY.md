@@ -90,6 +90,20 @@ The box is plugged into untrusted networks.
   802.11 headers and the IEs that APs broadcast (plus the SSID in probe requests); data payloads are
   never read or kept. Results include client MAC addresses, AP associations and probed SSIDs (the
   report's purpose: who is on which AP, and locating them); like all results they sync as metadata.
+- AirMapper surveys are passive scans (plus, in active mode, the saved network's association and five
+  pings to its own gateway per sample) — no engagement needed, nothing else is sent. Raw samples stay
+  in the local database; only the grid-aggregated body syncs.
+- Floor plans are untrusted input wherever they come from (browser upload, USB stick, dashboard):
+  ≤ 20 MB, sniffed by magic bytes (PNG/JPEG/WebP/PDF only), Pillow with a 40 MP pixel limit, EXIF
+  orientation applied then all metadata dropped by re-encoding, ≤ 4096 px stored. PDFs: page 1 only,
+  `pdftoppm` as a subprocess (argument list, 20 s timeout, fixed DPI). Plans pulled from the cloud
+  must match the SHA-256 listed in the config and decode as a JPEG ≤ 2048 px / 512 KB.
+- USB import (helper actions `usb.list` / `usb.import`): only partitions of devices sysfs marks
+  removable (`sd*` names); vfat/exfat/ext4/ntfs3, mounted `ro,nosuid,nodev,noexec` (+ `noload` for
+  ext4) in the helper's private mount namespace and unmounted after every call; relative paths of up
+  to 4 components, no hidden/`..`/control characters, image/PDF extensions only; opened with
+  `O_NOFOLLOW` under the mount, ≤ 20 MB, copied to `/run/netcaliper/import/` as a random name (0600,
+  service user), which core deletes after decoding.
 - State-changing UI/API requests carrying a foreign `Origin` are refused (a page the kiosk browser
   was sent to can't drive the device).
 
@@ -101,12 +115,19 @@ The box is plugged into untrusted networks.
 - Dashboard/admin behind Cloudflare Access **and** in-Worker JWT validation (RS256 against the team
   JWKS; audience, issuer, expiry checked; fails closed when unconfigured); `workers_dev` and
   `preview_urls` off; the deploy script refuses a config that differs. Device endpoints
-  (`/api/v1/enroll|sync|config|health`) are the only Access bypass and authenticate by token.
-- Admin state changes need `application/json` and a same-origin `Origin` (CSRF). Strict CSP, no
+  (`/api/v1/enroll|sync|config|health` and `/api/v1/floorplans/*`) are the only Access bypass and
+  authenticate by token.
+- Admin state changes need `application/json` (or `image/jpeg` for a floor plan upload — also not
+  sendable by a cross-site form) and a same-origin `Origin` (CSRF). Strict CSP, no
   inline script; device-supplied text is never inserted as HTML.
 - Every record is validated server-side; ids, sizes and statement counts are bounded; the device id
   comes from the token, so a device can't write as another one.
-- What syncs: runs, results (incl. client MACs and SSIDs in Wi-Fi details), findings, audit log.
+- What syncs: runs, results (incl. client MACs and SSIDs in Wi-Fi details), findings, audit log,
+  AirMapper surveys (grid-aggregated: per-cell signal per BSSID, noise, link/ping in active mode) and
+  the floor plans they use (downscaled JPEG ≤ 512 KB — **a floor plan leaves the device** when cloud
+  sync is on and a survey uses it). Floor plan images are checked by magic bytes and frame header in
+  the Worker (never decoded there); a device can only overwrite its own plans and surveys, and reads
+  only its own plans and the dashboard plans of its site.
   What never syncs: raw artifacts (pcaps, raw scan output), credentials, certificates, the device token.
   Cloud profiles and cloud policies containing credential-like fields are refused; devices
   re-validate every pulled policy rule and list the ones they skip.

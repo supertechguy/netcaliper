@@ -3,9 +3,9 @@ name: cloud-ci
 on:
   push:
     branches: [main]
-    paths: ["cloud/**", "schemas/**", ".github/workflows/cloud-ci.yml"]
+    paths: ["cloud/**", "schemas/**", "device/netcaliper/web/static/js/heatmap.js", "device/tests/fixtures/heatmap_vector.json", ".github/workflows/cloud-ci.yml"]
   pull_request:
-    paths: ["cloud/**", "schemas/**", ".github/workflows/cloud-ci.yml"]
+    paths: ["cloud/**", "schemas/**", "device/netcaliper/web/static/js/heatmap.js", "device/tests/fixtures/heatmap_vector.json", ".github/workflows/cloud-ci.yml"]
   workflow_dispatch:
 
 defaults:
@@ -25,6 +25,7 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: node scripts/gen-types.mjs --check
+      - run: node scripts/sync-heatmap.mjs --check  # the dashboard renders with the device's heatmap.js
       - run: npx vitest run
 
   # Runs only once the repository is set up for it (docs/DEPLOY.md): repository variable

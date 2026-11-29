@@ -10,6 +10,9 @@ in `ncal-test`, so this traffic can only leave through the management uplink.
   capped at 1 h. A revoked token stops sync until the device is enrolled again.
 * Pull: GET /config with ETag; cloud profiles are validated and written to `data_dir/cloud-profiles`
   (local profiles in /etc still win over them).
+* Floor plans (AirMapper): before pushing, calibrated plans used by a survey are uploaded as a
+  downscaled JPEG (PUT /floorplans/:id). Plans added in the dashboard arrive in the config and their
+  images are fetched, checked like any untrusted image and stored as origin=cloud plans.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import gzip
+import hashlib
 import json
 import logging
 import platform
@@ -27,7 +31,8 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from urllib.parse import quote, urlencode
 
 import yaml
 from pydantic import ValidationError
@@ -37,6 +42,9 @@ from .audit import AuditLog
 from .https import HttpsError, check_url, request
 from .outbox import Outbox
 from .secrets import SecretStore
+
+if TYPE_CHECKING:
+    from .survey import SurveyStore
 
 log = logging.getLogger(__name__)
 
@@ -73,12 +81,16 @@ class CloudSync:
         known_modules: Callable[[], set[str]] | None = None,
         platform_name: Callable[[], str] = platform_label,
         policies_dir: Path | None = None,
+        surveys: SurveyStore | None = None,
     ) -> None:
         self.outbox = outbox
         self.secrets = secrets
         self.audit = audit
         self.profiles_dir = profiles_dir
         self.policies_dir = policies_dir
+        self.surveys = surveys
+        self.floorplans: list[str] = []  # names of plans pulled from the dashboard
+        self.floorplans_skipped: list[str] = []
         self.default_server = default_server
         self.allowed = allowed
         self.known_modules = known_modules
@@ -135,6 +147,8 @@ class CloudSync:
             "profiles_skipped": self.profiles_skipped,
             "policies": self.policy_ids,
             "policies_skipped": self.policies_skipped,
+            "floorplans": self.floorplans,
+            "floorplans_skipped": self.floorplans_skipped,
         }
 
     def wake(self) -> None:
@@ -261,8 +275,99 @@ class CloudSync:
             self.policy_ids, self.policies_skipped = await asyncio.to_thread(
                 self._write_policies, self.policies_dir, raw_policies
             )
+        raw_plans = body.get("floorplans")
+        if self.surveys is not None and isinstance(raw_plans, list):
+            await self._pull_plans(c, raw_plans)
         self._etag = r.headers.get("etag")
         return True
+
+    # ------------------------------------------------------------------ floor plans
+
+    async def push_plans(self) -> int:
+        """Upload the cloud copy of each plan a survey refers to (before the survey record itself)."""
+        from . import floorplan as fp
+        from .survey import upload_stamp
+
+        c = self.creds
+        if not c or self.surveys is None:
+            return 0
+        sent = 0
+        for p in await self.surveys.plans_to_upload():
+            path = self.surveys.plan_path(p)
+            try:
+                data = await fp.cloud_copy(await asyncio.to_thread(path.read_bytes)) if path else None
+            except (OSError, fp.PlanError) as e:
+                log.warning("floor plan %s: no cloud copy: %s", p.id, e)
+                continue
+            if data is None:
+                continue
+            q = urlencode({"name": p.name, "m_per_px": repr(p.m_per_px)})
+            r = await self._call(
+                "PUT", f"/api/v1/floorplans/{quote(p.id)}?{q}", c, data, {"Content-Type": "image/jpeg"}
+            )
+            if r.status in (400, 403, 409, 413):  # refused for good (e.g. an id the dashboard owns)
+                log.warning("cloud refused floor plan %s: %s", p.id, _json(r.body).get("error"))
+            else:
+                self._check(r)
+                sent += 1
+            await self.surveys.set_cloud_sha(p.id, upload_stamp(p))
+        return sent
+
+    async def _pull_plans(self, c: dict[str, str], raw: list[Any]) -> None:
+        from . import floorplan as fp
+        from .survey import Plan
+
+        assert self.surveys is not None
+        store = self.surveys
+        wanted: set[str] = set()
+        names: list[str] = []
+        skipped: list[str] = []
+        for x in raw[:50]:
+            if not isinstance(x, dict):
+                continue
+            pid, name, sha, mpp = x.get("id"), x.get("name"), x.get("sha256"), x.get("m_per_px")
+            if not (
+                isinstance(pid, str)
+                and re.fullmatch(r"[0-9a-f-]{36}", pid)
+                and isinstance(name, str)
+                and isinstance(sha, str)
+                and re.fullmatch(r"[0-9a-f]{64}", sha)
+            ):
+                skipped.append(f"{str(name)[:40]}: invalid entry")
+                continue
+            mpp = float(mpp) if isinstance(mpp, int | float) and 0.0001 <= mpp <= 10 else None
+            name = re.sub(r"[\x00-\x1f\x7f]", "", name).strip()[:60] or "Cloud plan"
+            local = await store.plan(pid)
+            if local is not None and local.origin != "cloud":
+                skipped.append(f"{name}: id clash with a local plan")
+                continue
+            wanted.add(pid)
+            if local is not None and local.cloud_sha256 == sha:
+                if (local.name, local.m_per_px) != (name, mpp):
+                    await store.add_plan(
+                        Plan(pid, name, local.file, local.w, local.h, mpp, "cloud", local.sha256, sha)
+                    )
+                names.append(name)
+                continue
+            r = await self._call("GET", f"/api/v1/floorplans/{pid}", c, b"", {})
+            if r.status != 200:
+                skipped.append(f"{name}: download failed ({r.status})")
+                continue
+            data = bytes(r.body)
+            try:
+                if hashlib.sha256(data).hexdigest() != sha:
+                    raise fp.PlanError("checksum mismatch")
+                w, h = await fp.check_cloud_image(data)
+            except fp.PlanError as e:
+                skipped.append(f"{name}: {e}")
+                continue
+            dec = fp.Decoded(data, "jpg", w, h, sha)
+            await store.save_plan(name, dec, origin="cloud", plan_id=pid, m_per_px=mpp, cloud_sha256=sha)
+            names.append(name)
+        for p in await store.plans():
+            if p.origin == "cloud" and p.id not in wanted:
+                await store.delete_plan(p.id)  # kept while a survey uses it
+        self.floorplans, self.floorplans_skipped = sorted(names), skipped
 
     def _write_profiles(self, profiles: list[Any]) -> tuple[list[str], list[str]]:
         from ..modules.autotest import Profile
@@ -376,6 +481,7 @@ class CloudSync:
 
     async def _cycle(self, max_batches: int = 5) -> float:
         try:
+            await self.push_plans()
             for _ in range(max_batches):
                 res = await self.push_once()
                 if res["sent"] < self.max_records or time.monotonic() < self.backoff_until:

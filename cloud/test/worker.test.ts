@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+// @ts-expect-error: plain ES module shared with the device (no type declarations)
+import * as hm from "../public/heatmap.js";
 import { checkPolicy, checkProfile } from "../src/admin";
+import { jpegSize } from "../src/floorplans";
+import vector from "../../device/tests/fixtures/heatmap_vector.json";
 import type { Device } from "../src/device";
 import { retention } from "../src/retention";
 import { handleSync, MAX_STATEMENTS } from "../src/sync";
@@ -12,12 +16,15 @@ import {
   auditRec,
   call,
   enroll,
+  fakeJpeg,
   findingRec,
   HOST,
   jwt,
+  putPlan,
   resultRec,
   runRec,
   stubJwks,
+  surveyRec,
   sync,
   TEAM,
 } from "./helpers";
@@ -210,9 +217,9 @@ describe("sync", () => {
     const runs = Array.from({ length: 20 }, () => runRec());
     const recs: unknown[] = [...runs];
     for (let i = recs.length; i < 200; i++) {
-      const k = i % 4;
+      const k = i % 5;
       const run = runs[i % 20]!;
-      recs.push(k === 0 ? findingRec(run.id) : k === 1 ? auditRec() : resultRec(run.id));
+      recs.push(k === 0 ? findingRec(run.id) : k === 1 ? auditRec() : k === 2 ? surveyRec() : resultRec(run.id));
     }
     const req = new Request(`${HOST}/api/v1/sync`, {
       method: "POST",
@@ -414,5 +421,123 @@ describe("dashboard data", () => {
     await sync(token, [a, b]);
     const out = (await (await admin(`/api/v1/admin/audit?device_id=${device_id}`)).json()) as { linked: (boolean | null)[] };
     expect(out.linked).toEqual([true, null]);
+  });
+});
+
+describe("AirMapper", () => {
+  it("renders the shared heatmap vector exactly like the device", async () => {
+    const v = vector as unknown as {
+      body: unknown;
+      queries: [number, number][];
+      cases: { layer: string; filter: Record<string, unknown>; values: (number | null)[] }[];
+      coverage: Record<string, unknown>;
+    };
+    for (const c of v.cases) {
+      const f = new hm.Field(v.body, c.layer, c.filter);
+      v.queries.forEach(([x, y], i) => {
+        const got = f.valueAt(x, y) as number | null;
+        const want = c.values[i] ?? null;
+        expect(got === null, `${c.layer} ${x},${y}`).toBe(want === null);
+        if (got !== null) expect(got).toBeCloseTo(want!, 9);
+      });
+    }
+    for (const [name, want] of Object.entries(v.coverage)) {
+      expect(hm.coverage(v.body, hm.PRESETS[name], { ssids: ["CorpNet"] })).toEqual(want);
+    }
+  });
+
+  it("stores surveys; only the device that made one can update it", async () => {
+    const a = await enroll("a");
+    const b = await enroll("b");
+    const rec = surveyRec();
+    expect(((await (await sync(a.token, [rec])).json()) as SyncOut).acked).toEqual([rec.id]);
+    const later = surveyRec({ name: "Floor 2 (done)", ended_at: new Date().toISOString(), body: { ...rec.data.body, samples: 9 } }, rec.id);
+    expect(((await (await sync(a.token, [later])).json()) as SyncOut).acked).toEqual([rec.id]);
+    const hijack = surveyRec({ name: "mine now" }, rec.id);
+    await sync(b.token, [hijack]); // acked (idempotent upsert) but changes nothing
+    const row = await env.DB.prepare("SELECT name, device_id, body FROM surveys WHERE id = ?").bind(rec.id).first<Record<string, string>>();
+    expect(row!.name).toBe("Floor 2 (done)");
+    expect(row!.device_id).toBe(a.device_id);
+    const bad = surveyRec({ mode: "attack" });
+    const out = (await (await sync(a.token, [bad])).json()) as SyncOut;
+    expect(out.rejected[0]!.id).toBe(bad.id);
+
+    const list = (await (await admin("/api/v1/admin/surveys")).json()) as { surveys: Record<string, unknown>[] };
+    expect(list.surveys).toHaveLength(1);
+    expect(list.surveys[0]).toMatchObject({ name: "Floor 2 (done)", samples: 9, ok_pct: 80 });
+    const one = (await (await admin(`/api/v1/admin/surveys/${rec.id}`)).json()) as { body: { samples: number } };
+    expect(one.body.samples).toBe(9);
+    expect((await admin(`/api/v1/admin/surveys/${rec.id}`, { method: "DELETE", json: {} })).status).toBe(200);
+    expect((await admin(`/api/v1/admin/surveys/${rec.id}`)).status).toBe(404);
+  });
+
+  it("reads JPEG dimensions and refuses anything else", () => {
+    expect(jpegSize(fakeJpeg(1600, 900))).toEqual({ w: 1600, h: 900 });
+    expect(jpegSize(new TextEncoder().encode("\x89PNG\r\n\x1a\n........"))).toBeNull();
+    expect(jpegSize(new Uint8Array([0xff, 0xd8, 0xff, 0xd9, 0, 0, 0, 0, 0, 0, 0, 0]))).toBeNull();
+    expect(jpegSize(fakeJpeg(1600, 900).slice(0, 25))).toBeNull(); // truncated before the frame header
+  });
+
+  it("devices upload their plans and fetch only what their site may see", async () => {
+    const siteA = (await (await admin("/api/v1/admin/sites", { method: "POST", json: { name: "A" } })).json()) as { id: string };
+    const siteB = (await (await admin("/api/v1/admin/sites", { method: "POST", json: { name: "B" } })).json()) as { id: string };
+    const a = await enroll("a", siteA.id);
+    const b = await enroll("b", siteB.id);
+    const pid = uuid7();
+    const img = fakeJpeg(1200, 800);
+    const r = await putPlan(a.token, pid, img);
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ w: 1200, h: 800 });
+    const row = await env.DB.prepare("SELECT site_id, device_id, m_per_px FROM floorplans WHERE id = ?").bind(pid).first<Record<string, unknown>>();
+    expect(row).toEqual({ site_id: siteA.id, device_id: a.device_id, m_per_px: 0.05 });
+    expect((await putPlan(b.token, pid, img)).status).toBe(409); // not b's plan
+    expect((await putPlan(a.token, pid, new TextEncoder().encode("not a jpeg"))).status).toBe(400);
+    expect((await putPlan(a.token, pid, fakeJpeg(4000, 800))).status).toBe(400);
+    expect((await putPlan(a.token, pid, fakeJpeg(800, 600, 600_000))).status).toBe(413);
+    expect((await putPlan(a.token, pid, img, "name=&m_per_px=1")).status).toBe(400);
+    expect((await putPlan(a.token, "not-a-uuid", img)).status).toBe(400);
+    expect((await putPlan("y".repeat(43), pid, img)).status).toBe(401);
+
+    const get = (t: string, id: string, h: Record<string, string> = {}) =>
+      call(`/api/v1/floorplans/${id}`, { headers: { authorization: `Bearer ${t}`, ...h } });
+    const own = await get(a.token, pid);
+    expect(own.status).toBe(200);
+    expect(own.headers.get("content-type")).toBe("image/jpeg");
+    expect(new Uint8Array(await own.arrayBuffer())).toEqual(img);
+    expect((await get(a.token, pid, { "if-none-match": own.headers.get("etag")! })).status).toBe(304);
+    expect((await get(b.token, pid)).status).toBe(404); // another device's plan
+
+    // dashboard plans: raw JPEG upload, pushed via config to the right site only
+    const dash = uuid7();
+    const up = await admin(`/api/v1/admin/floorplans/${dash}?name=Annex&m_per_px=0.04&site_id=${siteB.id}`, {
+      method: "PUT",
+      headers: { "content-type": "image/jpeg" },
+      body: fakeJpeg(1000, 500),
+    });
+    expect(up.status).toBe(200);
+    const cfg = async (t: string) =>
+      (await (await call("/api/v1/config", { headers: { authorization: `Bearer ${t}` } })).json()) as {
+        floorplans: { id: string; name: string; m_per_px: number }[];
+      };
+    expect((await cfg(b.token)).floorplans.map((p) => p.name)).toEqual(["Annex"]);
+    expect((await cfg(a.token)).floorplans).toEqual([]); // other site; device plans never listed
+    expect((await get(b.token, dash)).status).toBe(200);
+    expect((await get(a.token, dash)).status).toBe(404);
+    // a dashboard upload can't take over a device's plan, and needs the JPEG content type
+    const steal = await admin(`/api/v1/admin/floorplans/${pid}?name=x`, {
+      method: "PUT",
+      headers: { "content-type": "image/jpeg" },
+      body: fakeJpeg(10, 10),
+    });
+    expect(steal.status).toBe(409);
+    expect((await admin(`/api/v1/admin/floorplans/${dash}?name=x`, { method: "PUT", body: "x", headers: { "content-type": "text/plain" } })).status).toBe(415);
+    expect((await admin(`/api/v1/admin/enroll-codes`, { method: "POST", body: "{}", headers: { "content-type": "image/jpeg" } })).status).toBe(415);
+
+    const list = (await (await admin("/api/v1/admin/floorplans")).json()) as { floorplans: Record<string, unknown>[] };
+    expect(list.floorplans).toHaveLength(2);
+    expect(JSON.stringify(list)).not.toContain("image\":"); // metadata only
+    expect((await admin(`/api/v1/admin/floorplans/${dash}/image`)).status).toBe(200);
+    expect((await admin(`/api/v1/admin/floorplans/${dash}`, { method: "DELETE", json: {} })).status).toBe(200);
+    expect((await cfg(b.token)).floorplans).toEqual([]);
   });
 });

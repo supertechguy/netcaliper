@@ -2286,7 +2286,8 @@
   "requirement": {
    "min_dbm": -67.0,
    "min_snr": 25.0,
-   "min_aps": 2.0
+   "min_aps": 2.0,
+   "preset": "voice"
   },
   "coverage": {
    "area_m2": 1000.0,

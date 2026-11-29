@@ -5,6 +5,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { verifyAccess, type AccessIdentity } from "./access";
 import { admin } from "./admin";
 import { authDevice, handleConfig, handleEnroll } from "./device";
+import { handlePlanGet, handlePlanPut } from "./floorplans";
 import { retention } from "./retention";
 import { handleSync } from "./sync";
 import { HttpError, type Env } from "./util";
@@ -34,11 +35,17 @@ app.use("*", async (c, next) => {
   if (c.req.path.startsWith("/api/")) c.res.headers.set("cache-control", "no-store");
 });
 
-// ---- device API (Access bypass on these three paths; the device token is the auth)
+// ---- device API (Access bypass on these paths; the device token is the auth)
 app.get("/api/v1/health", (c) => c.json({ ok: true }));
 app.post("/api/v1/enroll", (c) => handleEnroll(c.req.raw, c.env));
 app.post("/api/v1/sync", async (c) => handleSync(c.req.raw, c.env, await authDevice(c.req.raw, c.env)));
 app.get("/api/v1/config", async (c) => handleConfig(c.req.raw, c.env, await authDevice(c.req.raw, c.env)));
+app.put("/api/v1/floorplans/:id", async (c) =>
+  handlePlanPut(c.req.raw, c.env, await authDevice(c.req.raw, c.env), c.req.param("id")),
+);
+app.get("/api/v1/floorplans/:id", async (c) =>
+  handlePlanGet(c.req.raw, c.env, await authDevice(c.req.raw, c.env), c.req.param("id")),
+);
 
 // ---- everything else: Cloudflare Access identity required, verified here too
 const requireAccess: MiddlewareHandler<Ctx> = async (c, next) => {
@@ -52,7 +59,9 @@ const requireAccess: MiddlewareHandler<Ctx> = async (c, next) => {
     const origin = c.req.header("origin");
     if (origin && origin !== new URL(c.req.url).origin) throw new HttpError(403, "cross-origin request refused");
     const ct = (c.req.header("content-type") ?? "").split(";")[0]!.trim();
-    if (ct !== "application/json") throw new HttpError(415, "application/json expected");
+    // A floor plan upload is a raw JPEG: like JSON, not a content type a cross-site form can send.
+    const jpegOk = m === "PUT" && ct === "image/jpeg" && c.req.path.startsWith("/api/v1/admin/floorplans/");
+    if (ct !== "application/json" && !jpegOk) throw new HttpError(415, "application/json expected");
   }
   await next();
 };

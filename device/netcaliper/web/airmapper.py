@@ -78,9 +78,7 @@ def install(
     agent: RpcClient | None,
     helper: HelperCall | None,
 ) -> None:
-    settings = app.state.settings
     secrets: SecretStore = app.state.secrets
-    plans_dir: Path = settings.data_dir / "floorplans"
     app.state.usb_helper = helper  # tests replace it (and the directory the helper copies into)
     app.state.usb_import_dir = Path("/run/netcaliper/import")
     app.state.survey_live = None
@@ -149,26 +147,8 @@ def install(
 
     # ------------------------------------------------------------ floor plans
 
-    async def save_plan(
-        name: str, dec: fp.Decoded, origin: str = "local", plan_id: str | None = None
-    ) -> Plan:
-        pid = plan_id or new_id()
-        await asyncio.to_thread(plans_dir.mkdir, parents=True, exist_ok=True)
-        fname = f"{pid}.{dec.ext}"
-        await asyncio.to_thread((plans_dir / fname).write_bytes, dec.data)
-        old = await store().plan(pid)
-        plan = Plan(
-            pid,
-            name,
-            fname,
-            dec.w,
-            dec.h,
-            old.m_per_px if old and (old.w, old.h) == (dec.w, dec.h) else None,
-            origin,
-            dec.sha256,
-            old.cloud_sha256 if old else None,
-        )
-        return await store().add_plan(plan)
+    async def save_plan(name: str, dec: fp.Decoded) -> Plan:
+        return await store().save_plan(name, dec)
 
     def plan_name(name: str, fallback: str) -> str:
         name = re.sub(r"[\x00-\x1f\x7f]", "", name).strip()[:60]
@@ -254,8 +234,8 @@ def install(
         p = await store().plan(_good_id(plan_id))
         if p is None or p.file is None:
             raise HTTPException(404)
-        path = plans_dir / p.file
-        if not path.exists():
+        path = store().plan_path(p)
+        if path is None or not path.exists():
             raise HTTPException(404)
         media = "image/png" if p.file.endswith(".png") else "image/jpeg"
         return FileResponse(path, media_type=media, headers={"X-Content-Type-Options": "nosniff"})
@@ -305,9 +285,6 @@ def install(
             return await render("No such plan.", "warn")
         if not await store().delete_plan(p.id):
             return await render("That plan has surveys; delete them first.", "warn")
-        if p.file:
-            with contextlib.suppress(OSError):
-                await asyncio.to_thread((plans_dir / p.file).unlink)
         return await render(f"Deleted “{p.name}”.")
 
     # ------------------------------------------------------------ surveys

@@ -79,6 +79,10 @@ captive portal page rendered in the UI can't touch raw sockets.
 - Each action is a Pydantic model with strict validation (e.g. `MovePhyToNetns(phy: PhyIndex)`,
   `SetNmUnmanaged(mac: MacAddr)`, `OpenReflectorPort(port: int in 5201..5299, ttl_s: ≤3600)`).
 - No shell, no arbitrary paths, no generic "run command". Every call is audit-logged.
+- AirMapper adds `usb.list` / `usb.import` (`helper/usb.py`): removable USB partitions only (sysfs
+  `removable`), mounted `ro,nosuid,nodev,noexec` in the helper's private mount namespace, image/PDF
+  names only (depth ≤ 3, no hidden or `..` components), opened with `O_NOFOLLOW`, ≤ 20 MB copied to
+  `/run/netcaliper/import/` (0600, owned by the service user), unmounted again every time.
 - Target size: a few hundred lines, 100 % test coverage, reviewed separately (see `SECURITY.md`).
 
 ### 2.2 Interface roles & assignment
@@ -235,7 +239,9 @@ scan → channels → connect → DHCP → DNS → gateway → targets → roam 
 | BLE | bleak (BlueZ D-Bus) | |
 | SDR | `rtl_433 -F json` and `rtl_power` subprocesses, parsed streams | |
 | nRF24 | pyusb port of RFStorm/MouseJack tooling (Python 3) | |
-| Heatmaps | numpy/scipy interpolation (IDW default, RBF optional) → PNG server-side | CM4 handles it; cloud viewer does the same in JS on canvas |
+| Survey (AirMapper) | agent RPCs `survey.start/sample/end` (`net/survey.py`): passive = scans on every scan radio; active = the test radio stays on the saved network (link: `SIGNAL_POLL` + `STATUS`, 5 gateway pings per sample) while the other radios scan. Walks interpolate positions by timestamp (`core/survey.py`) | not a module run; holds the Wi-Fi radios (AutoTest and Locate wait); released after 10 idle minutes |
+| Heatmaps | **own code, no numpy/scipy**: IDW (power 2, 8 m radius, cells with ≥ 0.25 m distance floor) on the grid-aggregated body, twice — `core/heatmap.py` (coverage %, sync) and `web/static/js/heatmap.js` (canvas, device + dashboard). A shared vector (`device/tests/fixtures/heatmap_vector.json`) is checked by pytest and vitest | layers: signal, SNR, AP count, co-channel radios, one AP; active: TX rate, latency, loss, connected AP. Only cells within 5 m of a sample count as surveyed |
+| Floor plans | Pillow (MIT-CMU): EXIF transpose, ≤ 40 MP, re-encoded (metadata dropped), ≤ 4096 px locally; PDF page 1 via `pdftoppm` (20 s); cloud copy JPEG ≤ 2048 px / 512 KB | images from uploads, USB sticks and the cloud are all untrusted |
 | PDF reports | headless Chromium `--print-to-pdf` (already installed for the kiosk); WeasyPrint fallback in `--dev` | no extra heavy deps |
 
 ---
@@ -249,6 +255,8 @@ scan → channels → connect → DHCP → DNS → gateway → targets → roam 
 - IDs: UUIDv7 (time-sortable; nice for indexes on both sides).
 - Timestamps: UTC wall clock + `clock_synced` flag (Pi has no battery RTC; a run before NTP sync is
   marked so the dashboard doesn't misplace it).
+- AirMapper (`0005_surveys.sql`): `floorplans` (image under `data_dir/floorplans/`, scale, origin
+  local|cloud), `surveys` (options), `survey_samples` (raw per-sample scans: local only, never synced).
 - Artifacts (pcaps, raw nmap XML, rtl_power CSV, heatmap PNGs) on disk under
   `/var/lib/netcaliper/artifacts/<run>/…`, quota-managed; cloud only receives `{name, size, sha256}`.
 
@@ -309,20 +317,23 @@ Revisit if we ever move to Workers Paid.
 ### 7.3 Data model (D1)
 **Implemented in v1** (`cloud/migrations/0001_init.sql`): `sites`, `devices`, `enroll_codes`,
 `device_tokens`, `test_runs`, `test_results`, `findings`, `audit_log`, `profiles`, `usage_meter`,
-`settings`; `0002_policies.sql` adds `policies` (Phase 6: rule/baseline documents, pushed via config pull). Result `body` is stored as JSON text, not a gzip blob: compressing in the Worker would
+`settings`; `0002_policies.sql` adds `policies` (Phase 6: rule/baseline documents, pushed via config pull);
+`0003_surveys.sql` adds `floorplans` (downscaled JPEG as a BLOB, ≤ 512 KB) and `surveys` (Phase 7: one
+row per survey, the grid-aggregated body as JSON — this replaces the planned `survey_points`). Result `body` is stored as JSON text, not a gzip blob: compressing in the Worker would
 spend the 10 ms CPU budget, and the retention cron keeps the table small instead. The rest of the
 list below arrives with the phases that produce the data.
 
 Planned in full: `sites`, `devices`, `enroll_codes`, `device_tokens`, `engagements`, `profiles`, `policies`,
 `authorized_lists` (devices/APs/vendors), `test_runs` (summary + `blob` gzip JSON),
 `test_results` (one row per module result: status + key metrics), `hosts`, `wifi_bssids`,
-`ble_devices`, `rf_signals` (inventory, upserted per site by natural key), `surveys`,
-`survey_points` (grid-aggregated, not raw samples), `findings`, `audit_log`, `usage_meter`
+`ble_devices`, `rf_signals` (inventory, upserted per site by natural key), `floorplans`, `surveys`
+(grid-aggregated body, not raw samples), `findings`, `audit_log`, `usage_meter`
 (one row per UTC day), `share_links`.
 
 - Writes keyed by record UUID: `INSERT … ON CONFLICT(id) DO NOTHING` → replays are free of side effects.
   Runs are the exception (a run is sent again when it finishes): `DO UPDATE … WHERE
   test_runs.device_id = excluded.device_id`, so one device can never overwrite another's run.
+  Surveys work the same way (re-sent at most every 10 min while running, and when finished).
   `device_id`/`site_id` always come from the token, never from the payload.
 - Inventory upserts: `ON CONFLICT(site_id, mac) DO UPDATE SET last_seen = excluded.last_seen
   WHERE excluded.last_seen > last_seen + 3600` — avoids burning writes on every sighting.
@@ -336,7 +347,9 @@ Cloudflare). The `workers.dev` route is disabled so Access can't be sidestepped.
 |---|---|---|
 | `POST /api/v1/enroll` | one-time code (hash stored, 15 min TTL, single use) | returns device token (32 random bytes); server stores SHA-256 only |
 | `POST /api/v1/sync` | `Bearer <device token>` | body: gzip JSON `{batch_id, records[{id, kind, v, data}]}` (≤ 1 MiB on the wire, 4 MiB inflated, 512 KiB per record, 200 records) → `{acked[], rejected[{id, reason, retry}], backoff_s?, limits}`. `retry: true` (e.g. a schema version newer than the Worker) keeps the record queued on the device; `false` marks it refused for good (shown in Settings). Records deferred by the budget are neither acked nor rejected |
-| `GET /api/v1/config` | `Bearer` | v1: the device's site + profiles (engagements, policies, authorized lists later); `ETag`/`If-None-Match` → 304 |
+| `GET /api/v1/config` | `Bearer` | the device's site, profiles, policies and dashboard floor plans (metadata; LIMIT 50); `ETag`/`If-None-Match` → 304 |
+| `PUT /api/v1/floorplans/:id?name=&m_per_px=` | `Bearer` | raw `image/jpeg` ≤ 512 KB, ≤ 2048 px (magic bytes + frame header checked; pixels never decoded); a device may only overwrite its own plans; 2 statements |
+| `GET /api/v1/floorplans/:id` | `Bearer` | the device's own plans and dashboard plans of its site (or of every site); `ETag` = SHA-256 |
 | `/api/v1/admin/*`, dashboard | Cloudflare Access | Worker **also validates the `Cf-Access-Jwt-Assertion` JWT** (cached JWKS) — Access alone can be bypassed if the Worker is reachable on another hostname; `workers_dev = false` and `preview_urls = false` |
 | `/share/<token>` | signed, expiring share token | read-only report view; Access bypass policy on this path only |
 
@@ -349,7 +362,8 @@ Daily Cron Trigger (03:17 UTC): for runs older than N days (default 90) delete t
 and flag the run `results_pruned` (run + summary kept); findings older than 365 days; `usage_meter`
 older than 90 days; expired enrollment codes. Audit logs are never pruned. Days configurable in the
 dashboard (`settings` table). Bounded loops (≤ 8 × 20 runs, 500 findings) keep each invocation far
-under the query limit; the WHERE clauses are the resumable cursor. (Later: condense `survey_points`.)
+under the query limit; the WHERE clauses are the resumable cursor. Floor plans and surveys are not
+pruned (deleted in the dashboard).
 
 ### 7.6 Dashboard
 **v1 (Phase 4):** plain HTML + one ES module + CSS in `cloud/public/` (no build, no libraries, strict
@@ -358,6 +372,9 @@ CSP with no inline script/style); same phosphor theme, wordmark and pixel icons 
 overview (devices, D1 budget meter, 14-day usage, recent runs), runs (keyset-paged), run detail
 (findings, results, arrays in details rendered as tables), findings, per-device audit log (chain
 linkage check), enrollment codes, sites, profile editor (JSON; credentials refused), retention.
+Phase 7: floor plans (upload resized to JPEG in the browser on a canvas, since the Worker can't
+resize; per-site or every device) and the survey viewer, which renders with the device's own
+`heatmap.js` (copied to `public/` by `scripts/sync-heatmap.mjs`, checked in cloud CI).
 Everything from devices is rendered as text, never as HTML. Assets go through the Worker
 (`run_worker_first`) so the Access JWT is checked on the dashboard too.
 
@@ -385,6 +402,10 @@ verification, plain HTTP only to loopback for `wrangler dev`, size + time limits
 - Pull: every 15 min with `If-None-Match`. Profiles are validated (pydantic model + known module ids)
   and written to `data_dir/cloud-profiles/`; precedence builtin < cloud < local `/etc`. Skipped
   profiles and why are shown in Settings. `[sync] enabled = false` in netcaliper.toml turns it all off.
+- Floor plans: before each push, calibrated plans used by a survey are uploaded as their ≤ 512 KB
+  JPEG copy (again when the image, scale or name changes). Dashboard plans listed in the config are
+  downloaded, checked (SHA-256, JPEG, size) and kept as origin=cloud plans; removed ones are deleted
+  unless a survey uses them.
 
 ---
 

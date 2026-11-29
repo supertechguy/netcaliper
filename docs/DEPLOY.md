@@ -29,11 +29,12 @@ the job is skipped and only the tests run.
    - *netcaliper dashboard*: self-hosted, public hostname `netcaliper.supertechguy.net`, path empty
      (whole host). Policy **Allow**, include your email. Edit → *Additional settings* → copy the
      **Application Audience (AUD) Tag**.
-   - *netcaliper devices*: a second self-hosted app on the same hostname with four public hostnames
-     whose paths are `api/v1/enroll`, `api/v1/sync`, `api/v1/config`, `api/v1/health` (if the form
-     takes only one, make one app per path). Policy: Action **Bypass**, Include **Everyone**. The
-     more specific path wins, so only these four skip the login; devices authenticate with their
-     token. Do **not** bypass `api/v1/*` — the dashboard's admin API needs the Access header.
+   - *netcaliper devices*: a second self-hosted app on the same hostname with five public hostnames
+     whose paths are `api/v1/enroll`, `api/v1/sync`, `api/v1/config`, `api/v1/health` and
+     `api/v1/floorplans/*` (AirMapper plan images; if the form takes only one, make one app per path).
+     Policy: Action **Bypass**, Include **Everyone**. The more specific path wins, so only these skip
+     the login; devices authenticate with their token. Do **not** bypass `api/v1/*` — the dashboard's
+     admin API needs the Access header.
    - **Team domain**: Zero Trust → **Settings** → team domain `<team>.cloudflareaccess.com`.
 
 ## 2. GitHub (repository → Settings)

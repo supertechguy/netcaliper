@@ -143,7 +143,7 @@ def create_app(
         app.state.outbox = Outbox(db)
         app.state.repo = repo = Repository(db, settings.artifacts_dir)
         app.state.engagements = engagements = EngagementStore(db, AuditLog(db))
-        app.state.surveys = SurveyStore(db)
+        app.state.surveys = SurveyStore(db, settings.data_dir / "floorplans")
         secrets = app.state.secrets
 
         def cve_lookup() -> CveLookup | None:
@@ -207,6 +207,7 @@ def create_app(
             known_modules=lambda: set(modules),
             platform_name=lambda: registry.inventory.platform.name,
             policies_dir=settings.cloud_policies_dir,
+            surveys=app.state.surveys,
         )
         sync_task = asyncio.create_task(cloud.run())
         await refresh_and_place()

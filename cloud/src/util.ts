@@ -70,9 +70,13 @@ export async function setting(db: D1Database, key: string, fallback: string): Pr
 
 /** Read the request body with a hard cap (bytes), decompressing gzip if sent that way. */
 export async function readBody(req: Request, maxWire: number, maxPlain: number): Promise<string> {
+  return new TextDecoder("utf-8").decode(await readBytes(req, maxWire, maxPlain));
+}
+
+export async function readBytes(req: Request, maxWire: number, maxPlain: number): Promise<Uint8Array> {
   const declared = Number(req.headers.get("content-length") ?? "0");
   if (declared > maxWire) throw new HttpError(413, "request too large");
-  if (!req.body) return "";
+  if (!req.body) return new Uint8Array(0);
   let stream: ReadableStream<Uint8Array> = req.body;
   let wire = 0;
   stream = stream.pipeThrough(
@@ -109,7 +113,12 @@ export async function readBody(req: Request, maxWire: number, maxPlain: number):
     all.set(p, o);
     o += p.byteLength;
   }
-  return new TextDecoder("utf-8").decode(all);
+  return all;
+}
+
+export async function sha256bytes(b: Uint8Array): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", b);
+  return [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
 
 export class HttpError extends Error {

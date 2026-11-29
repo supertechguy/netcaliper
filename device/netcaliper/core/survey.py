@@ -4,11 +4,15 @@ grid-aggregated body that both heatmap renderers and the cloud read (see core/he
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import hashlib
 import json
 import math
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from .clock import clock_synced
 from .db import Database
@@ -16,6 +20,9 @@ from .heatmap import PRESETS, band_of, coverage
 from .ids import new_id, utcnow
 from .outbox import enqueue
 from .records import Survey
+
+if TYPE_CHECKING:
+    from .floorplan import Decoded
 
 BODY_MAX = 512 * 1024
 # coarser cells first; then keep only the strongest BSSes per cell (weak neighbours matter least)
@@ -196,7 +203,7 @@ def _aggregate(
         "filter": {"ssids": list(options.get("ssids") or [])},
     }
     req = requirement(options)
-    body["requirement"] = req
+    body["requirement"] = {**req, "preset": str(options.get("preset") or "data")}
     body["coverage"] = coverage(body, req, body["filter"])
     return body
 
@@ -218,11 +225,48 @@ def requirement(options: dict[str, Any]) -> dict[str, float]:
     return {k: float(v) for k, v in PRESETS.get(preset, PRESETS["data"]).items()}
 
 
+def upload_stamp(p: Plan) -> str:
+    """What `cloud_sha256` holds for a local plan once uploaded: changes when the image, the
+    calibration or the name do. (For a plan pulled from the cloud it is the cloud image's SHA-256.)"""
+    return hashlib.sha256(f"{p.sha256}|{p.m_per_px!r}|{p.name}".encode()).hexdigest()
+
+
 class SurveyStore:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, plans_dir: Path) -> None:
         self.db = db
+        self.plans_dir = plans_dir  # image files, named <plan id>.<ext>
 
     # ------------------------------------------------------------ floor plans
+
+    def plan_path(self, plan: Plan) -> Path | None:
+        return self.plans_dir / plan.file if plan.file else None
+
+    async def save_plan(
+        self,
+        name: str,
+        dec: Decoded,
+        origin: str = "local",
+        plan_id: str | None = None,
+        m_per_px: float | None = None,
+        cloud_sha256: str | None = None,
+    ) -> Plan:
+        """Store a decoded image as a plan (new, or replacing the image of `plan_id`). A replaced image
+        of the same size keeps its calibration unless one is given."""
+        pid = plan_id or new_id()
+        fname = f"{pid}.{dec.ext}"
+        await asyncio.to_thread(self.plans_dir.mkdir, parents=True, exist_ok=True)
+        await asyncio.to_thread((self.plans_dir / fname).write_bytes, dec.data)
+        old = await self.plan(pid)
+        if old and old.file and old.file != fname:
+            with contextlib.suppress(OSError):
+                await asyncio.to_thread((self.plans_dir / old.file).unlink)
+        if m_per_px is None and old and (old.w, old.h) == (dec.w, dec.h):
+            m_per_px = old.m_per_px
+        if cloud_sha256 is None and old:
+            cloud_sha256 = old.cloud_sha256
+        return await self.add_plan(
+            Plan(pid, name, fname, dec.w, dec.h, m_per_px, origin, dec.sha256, cloud_sha256)
+        )
 
     async def add_plan(self, plan: Plan) -> Plan:
         plan.updated_at = utcnow().isoformat()
@@ -270,6 +314,17 @@ class SurveyStore:
         )
         await self.db.conn.commit()
 
+    async def plans_to_upload(self) -> list[Plan]:
+        """Calibrated image plans that a survey uses and whose cloud copy is missing or stale."""
+        cur = await self.db.conn.execute(
+            "SELECT id, name, file, w, h, m_per_px, origin, sha256, cloud_sha256, updated_at"
+            " FROM floorplans p"
+            " WHERE origin = 'local' AND file IS NOT NULL AND m_per_px IS NOT NULL"
+            " AND EXISTS (SELECT 1 FROM surveys s WHERE s.floorplan_id = p.id) ORDER BY updated_at"
+        )
+        plans = [Plan(**dict(r)) for r in await cur.fetchall()]
+        return [p for p in plans if p.cloud_sha256 != upload_stamp(p)]
+
     async def set_cloud_sha(self, plan_id: str, sha: str | None) -> None:
         await self.db.conn.execute("UPDATE floorplans SET cloud_sha256 = ? WHERE id = ?", (sha, plan_id))
         await self.db.conn.commit()
@@ -278,8 +333,12 @@ class SurveyStore:
         cur = await self.db.conn.execute("SELECT 1 FROM surveys WHERE floorplan_id = ? LIMIT 1", (plan_id,))
         if await cur.fetchone():
             return False
+        old = await self.plan(plan_id)
         await self.db.conn.execute("DELETE FROM floorplans WHERE id = ?", (plan_id,))
         await self.db.conn.commit()
+        if old and (path := self.plan_path(old)):
+            with contextlib.suppress(OSError):
+                await asyncio.to_thread(path.unlink)
         return True
 
     # ------------------------------------------------------------ surveys

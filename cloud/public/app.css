@@ -77,3 +77,16 @@ pre { white-space: pre-wrap; word-break: break-word; background: var(--bg-2); pa
 #toast > div.err { border-color: var(--fail); color: var(--fail); }
 .evidence { color: var(--fg-dim); font-size: .85em; margin-top: .2rem; overflow-wrap: anywhere; }
 .evidence summary { cursor: pointer; }
+
+/* AirMapper */
+.plans { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .8rem; }
+.plan { margin: 0; background: var(--bg-2); border: 1px solid var(--fg-faint); border-radius: var(--radius); padding: .5rem; }
+.plan img { width: 100%; height: 160px; object-fit: contain; background: #fff; border-radius: 4px; }
+.plan figcaption { display: flex; flex-direction: column; gap: .3rem; margin-top: .4rem; align-items: flex-start; }
+.row.controls { display: flex; gap: .6rem; flex-wrap: wrap; align-items: end; margin: .5rem 0; }
+.heatwrap { width: 100%; overflow: auto; border: 1px solid var(--fg-faint); border-radius: var(--radius); }
+canvas.heat { display: block; }
+.legend { display: flex; gap: .8rem; flex-wrap: wrap; align-items: center; margin: .5rem 0; font-size: .85em; }
+.legend i { display: inline-block; width: 14px; height: 14px; margin-right: .3em; vertical-align: -2px; border: 1px solid #000; }
+.btn.small { min-height: 28px; padding: .1rem .5rem; font-size: .85em; }
+[hidden] { display: none !important; }

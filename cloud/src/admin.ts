@@ -3,7 +3,8 @@
 // keyset-paginated on an indexed column with a hard LIMIT: no unbounded scans, no COUNT(*).
 import { Hono } from "hono";
 import type { AccessIdentity } from "./access";
-import { HttpError, newEnrollCode, normalizeEnrollCode, nowIso, sha256hex, utcDay, uuid7, type Env } from "./util";
+import { imageResponse, planName, planScale, readPlanImage } from "./floorplans";
+import { HttpError, UUID_RE, newEnrollCode, normalizeEnrollCode, nowIso, sha256hex, utcDay, uuid7, type Env } from "./util";
 
 type Ctx = { Bindings: Env; Variables: { who: AccessIdentity } };
 export const admin = new Hono<Ctx>();
@@ -341,6 +342,100 @@ admin.delete("/policies/:id", async (c) => {
     bumpConfig(c.env.DB),
   ]);
   if (!r!.meta.changes) throw new HttpError(404, "no such policy");
+  return c.json({ ok: true });
+});
+
+// ---- AirMapper: floor plans (dashboard uploads go to devices via /api/v1/config) and surveys
+
+const uuidParam = (v: string): string => {
+  if (!UUID_RE.test(v)) throw new HttpError(400, "id must be a UUID");
+  return v;
+};
+
+admin.get("/floorplans", async (c) => {
+  const r = await c.env.DB.prepare(
+    "SELECT p.id, p.name, p.site_id, s.name AS site, p.device_id, p.w, p.h, p.m_per_px, p.sha256, p.updated_at," +
+      " length(p.image) AS bytes FROM floorplans p LEFT JOIN sites s ON s.id = p.site_id" +
+      " ORDER BY p.updated_at DESC LIMIT 200",
+  ).all();
+  return c.json({ floorplans: r.results });
+});
+
+admin.get("/floorplans/:id/image", async (c) => {
+  const row = await c.env.DB.prepare("SELECT image, sha256 FROM floorplans WHERE id = ?")
+    .bind(uuidParam(c.req.param("id")))
+    .first<{ image: ArrayBuffer; sha256: string }>();
+  if (!row) throw new HttpError(404, "no such floor plan");
+  return imageResponse(c.req.raw, row);
+});
+
+/** PUT raw JPEG (resized in the browser) ?name=&m_per_px=&site_id= — new or replaced dashboard plan. */
+admin.put("/floorplans/:id", async (c) => {
+  const id = uuidParam(c.req.param("id"));
+  const q = new URL(c.req.url).searchParams;
+  const name = planName(q.get("name"));
+  const mpp = planScale(q.get("m_per_px"));
+  const site = q.get("site_id") || null;
+  if (site !== null && !ID_RE.test(site) && !UUID_RE.test(site)) throw new HttpError(400, "site_id invalid");
+  const img = await readPlanImage(c.req.raw);
+  const db = c.env.DB;
+  const [r] = await db.batch([
+    db.prepare(
+      "INSERT INTO floorplans(id, site_id, device_id, name, w, h, m_per_px, sha256, image, updated_at)" +
+        " VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name," +
+        " site_id = excluded.site_id, w = excluded.w, h = excluded.h, m_per_px = excluded.m_per_px," +
+        " sha256 = excluded.sha256, image = excluded.image, updated_at = excluded.updated_at" +
+        " WHERE floorplans.device_id IS NULL",
+    ).bind(id, site, name, img.w, img.h, mpp, img.sha256, img.bytes, nowIso()),
+    bumpConfig(db),
+  ]);
+  if (!r!.meta.changes) throw new HttpError(409, "a device owns that plan");
+  return c.json({ id, name, w: img.w, h: img.h, m_per_px: mpp, sha256: img.sha256 });
+});
+
+admin.delete("/floorplans/:id", async (c) => {
+  const [r] = await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM floorplans WHERE id = ?").bind(uuidParam(c.req.param("id"))),
+    bumpConfig(c.env.DB),
+  ]);
+  if (!r!.meta.changes) throw new HttpError(404, "no such floor plan");
+  return c.json({ ok: true });
+});
+
+admin.get("/surveys", async (c) => {
+  const q = c.req.query();
+  const n = limit(q.limit);
+  const cols =
+    "v.id, v.name, v.mode, v.device_id, v.site_id, v.floorplan_id, v.created_at, v.updated_at, v.ended_at," +
+    " json_extract(v.body, '$.samples') AS samples, json_extract(v.body, '$.coverage.ok_pct') AS ok_pct," +
+    " json_extract(v.body, '$.requirement.preset') AS preset, p.name AS plan";
+  const from = " FROM surveys v LEFT JOIN floorplans p ON p.id = v.floorplan_id";
+  const r = q.site_id
+    ? await c.env.DB.prepare(`SELECT ${cols}${from} WHERE v.site_id = ? AND v.updated_at < ? ORDER BY v.updated_at DESC LIMIT ?`)
+        .bind(q.site_id, q.before ?? "9999", n)
+        .all<{ updated_at: string }>()
+    : await c.env.DB.prepare(`SELECT ${cols}${from} WHERE v.updated_at < ? ORDER BY v.updated_at DESC LIMIT ?`)
+        .bind(q.before ?? "9999", n)
+        .all<{ updated_at: string }>();
+  const rows = r.results;
+  return c.json({ surveys: rows, next: rows.length === n ? rows[rows.length - 1]!.updated_at : null });
+});
+
+admin.get("/surveys/:id", async (c) => {
+  const v = await c.env.DB.prepare(
+    "SELECT v.id, v.name, v.mode, v.device_id, v.site_id, v.floorplan_id, v.created_at, v.updated_at, v.ended_at," +
+      " v.clock_synced, v.body, p.name AS plan, p.w AS plan_w, p.h AS plan_h, p.m_per_px AS plan_mpp" +
+      " FROM surveys v LEFT JOIN floorplans p ON p.id = v.floorplan_id WHERE v.id = ?",
+  )
+    .bind(uuidParam(c.req.param("id")))
+    .first<Record<string, unknown> & { body: string }>();
+  if (!v) throw new HttpError(404, "no such survey");
+  return c.json({ ...v, body: parse(v.body, {}) });
+});
+
+admin.delete("/surveys/:id", async (c) => {
+  const r = await c.env.DB.prepare("DELETE FROM surveys WHERE id = ?").bind(uuidParam(c.req.param("id"))).run();
+  if (!r.meta.changes) throw new HttpError(404, "no such survey");
   return c.json({ ok: true });
 });
 

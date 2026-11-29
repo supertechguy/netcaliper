@@ -2,6 +2,7 @@
 // netcaliper dashboard. No framework, no build. Everything coming from devices is rendered with
 // textContent (SSIDs, hostnames, messages are attacker-controllable); only the generated icon
 // constants are inserted as markup.
+import * as hm from "./heatmap.js";
 import { ICONS, WORDMARK } from "./icons.js";
 
 const $ = (s) => document.querySelector(s);
@@ -601,6 +602,282 @@ VIEWS.settings = async () => {
   ];
 };
 
+// ---- AirMapper: floor plans (pushed to devices) and the survey viewer (same heatmap.js as the device)
+
+const PLAN_MAX_PX = 2048;
+const PLAN_MAX_BYTES = 512 * 1024;
+
+/** Any image the browser can decode → JPEG ≤ 2048 px, ≤ 512 KB (the Worker can't resize). */
+async function planJpeg(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+  let scale = Math.min(1, PLAN_MAX_PX / Math.max(bmp.width, bmp.height));
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(bmp.width * scale));
+    c.height = Math.max(1, Math.round(bmp.height * scale));
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#fff"; // transparent PNGs: white paper, not black
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(bmp, 0, 0, c.width, c.height);
+    for (const q of [0.85, 0.7, 0.55]) {
+      const blob = await new Promise((ok) => c.toBlob(ok, "image/jpeg", q));
+      if (blob && blob.size <= PLAN_MAX_BYTES) return { blob, w: c.width, h: c.height };
+    }
+    scale *= 0.75;
+  }
+  throw new Error("couldn't make that image small enough");
+}
+
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+VIEWS.floorplans = async () => {
+  const [{ floorplans }, { sites }] = await Promise.all([api("/floorplans"), api("/sites"), devName.size ? null : loadDevices()]);
+  const form = h(
+    "form.row",
+    {
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const fd = new FormData(form);
+        const file = fd.get("file");
+        const width = Number(fd.get("width_m"));
+        if (!(file instanceof File) || !file.size) return toast("choose an image", true);
+        if (!(width >= 1 && width <= 10000)) return toast("width: 1-10000 m", true);
+        const btn = form.querySelector("button");
+        btn.disabled = true;
+        try {
+          const img = await planJpeg(file);
+          const q = new URLSearchParams({ name: String(fd.get("name") || file.name.replace(/\.[^.]+$/, "")).slice(0, 60), m_per_px: String(width / img.w) });
+          if (fd.get("site")) q.set("site_id", String(fd.get("site")));
+          const r = await fetch(`/api/v1/admin/floorplans/${crypto.randomUUID()}?${q}`, {
+            method: "PUT",
+            headers: { "content-type": "image/jpeg" },
+            body: img.blob,
+          });
+          const body = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(body.error || `${r.status}`);
+          toast(`added ${body.name} (${img.w}×${img.h} px, ${Math.round(img.blob.size / 1024)} KB) — devices pick it up on their next config pull`);
+          route();
+        } catch (err) {
+          toast(err.message || String(err), true);
+        } finally {
+          btn.disabled = false;
+        }
+      },
+    },
+    h("label", "Image (PNG, JPEG, WebP)", h("input", { type: "file", name: "file", accept: "image/png,image/jpeg,image/webp", required: true })),
+    h("label", "Name", h("input", { name: "name", maxlength: 60, placeholder: "2nd floor" })),
+    h("label", "Plan width (m)", h("input", { name: "width_m", type: "number", min: 1, max: 10000, step: 0.1, required: true, size: 7 })),
+    h("label", "Site", h("select", { name: "site" }, h("option", { value: "" }, "— every device —"), sites.map((x) => h("option", { value: x.id }, x.name)))),
+    h("button.btn", { type: "submit" }, icon("import"), "Upload"),
+  );
+  return [
+    h("h1", icon("plan"), "Floor plans"),
+    h("p.dim", "Plans added here go to the devices of their site for AirMapper surveys. Plans that devices uploaded with their surveys are listed too. PDFs: export a page as PNG first."),
+    form,
+    floorplans.length
+      ? h(
+          "div.plans",
+          floorplans.map((p) =>
+            h(
+              "figure.plan",
+              h("img", { src: `/api/v1/admin/floorplans/${p.id}/image`, alt: p.name, loading: "lazy" }),
+              h(
+                "figcaption",
+                h("b", p.name),
+                h(
+                  "div.dim.small",
+                  p.m_per_px ? `${(p.w * p.m_per_px).toFixed(1)} × ${(p.h * p.m_per_px).toFixed(1)} m` : "not calibrated",
+                  ` · ${p.device_id ? "from " + (devName.get(p.device_id) || short(p.device_id)) : p.site || "every device"}`,
+                  ` · ${Math.round(p.bytes / 1024)} KB · ${when(p.updated_at)}`,
+                ),
+                h(
+                  "button.btn.danger.small",
+                  {
+                    onclick: async () => {
+                      if (!confirm(`Delete floor plan ${p.name}?${p.device_id ? "" : " Devices remove their copy unless a survey uses it."}`)) return;
+                      await api(`/floorplans/${p.id}`, { method: "DELETE", json: {} });
+                      route();
+                    },
+                  },
+                  "delete",
+                ),
+              ),
+            ),
+          ),
+        )
+      : h("p.dim", "No floor plans yet."),
+  ];
+};
+
+VIEWS.surveys = async (q, id) => {
+  await loadDevices();
+  if (id) return surveyView(await api(`/surveys/${encodeURIComponent(id)}`));
+  const r = await api(`/surveys?${new URLSearchParams(q.get("before") ? { before: q.get("before") } : {})}`);
+  return [
+    h("h1", icon("heatmap"), "Surveys"),
+    h("p.dim", "AirMapper surveys sent by devices: grid-aggregated (raw samples stay on the device), re-sent while a survey runs."),
+    r.surveys.length
+      ? h(
+          "table",
+          h("thead", h("tr", ["Survey", "Floor plan", "Mode", "Samples", "Meets req.", "Device", "Updated", ""].map((c) => h("th", c)))),
+          h(
+            "tbody",
+            r.surveys.map((v) =>
+              h(
+                "tr.click",
+                { onclick: () => (location.hash = `#/surveys/${v.id}`) },
+                h("td", h("a", { href: `#/surveys/${v.id}` }, v.name), v.ended_at ? null : h("span.dim.small", " (in progress)")),
+                h("td.dim", v.plan || "—"),
+                h("td.dim", v.mode),
+                h("td.num", v.samples ?? ""),
+                h("td.num", v.ok_pct == null ? "" : `${v.ok_pct} % (${v.preset || "?"})`),
+                h("td.dim", devName.get(v.device_id) || short(v.device_id)),
+                h("td.dim", when(v.updated_at)),
+                h(
+                  "td",
+                  h(
+                    "button.btn.danger.small",
+                    {
+                      onclick: async (e) => {
+                        e.stopPropagation();
+                        if (!confirm(`Delete survey ${v.name} from the cloud? (The device keeps its copy.)`)) return;
+                        await api(`/surveys/${v.id}`, { method: "DELETE", json: {} });
+                        route();
+                      },
+                    },
+                    "delete",
+                  ),
+                ),
+              ),
+            ),
+          ),
+        )
+      : h("p.dim", "No surveys yet."),
+    r.next ? h("div.pager", h("a.btn.alt", { href: `#/surveys?before=${encodeURIComponent(r.next)}` }, "older →")) : null,
+  ];
+};
+
+const LAYER_NAMES = {
+  signal: "best AP signal", snr: "SNR", aps: "APs above the requirement", cochannel: "co-channel radios", ap: "one AP",
+  rate: "TX rate", rtt: "gateway latency", loss: "ping loss", roam: "connected AP",
+};
+const chan = (f) => (f === 2484 ? 14 : f < 2500 ? (f - 2407) / 5 : f < 5925 ? (f - 5000) / 5 : (f - 5950) / 5);
+
+function surveyView(v) {
+  const body = v.body || {};
+  if (!body.size_m || !Array.isArray(body.cells)) return [h("h1", icon("heatmap"), v.name), h("p.dim", "This survey has no data yet.")];
+  const req0 = body.requirement?.preset && hm.PRESETS[body.requirement.preset] ? body.requirement.preset : "data";
+  const active = v.mode === "active";
+  const layers = ["signal", "snr", "aps", "cochannel", "ap", ...(active ? ["rate", "rtt", "loss", "roam"] : [])];
+  const sel = (name, opts, val) => h("select", { name, "aria-label": name }, opts.map(([k, t]) => h("option", { value: k, selected: k === val }, t)));
+  const layer = sel("layer", layers.map((l) => [l, LAYER_NAMES[l]]), "signal");
+  const band = sel("band", [["", "all bands"], ["2.4", "2.4 GHz"], ["5", "5 GHz"], ["6", "6 GHz"]], "");
+  const preset = sel("preset", Object.entries(hm.PRESETS).map(([k, p]) => [k, `${k} (${p.min_dbm} dBm, SNR ${p.min_snr}, ${p.min_aps} AP)`]), req0);
+  const ssids = h("input", { name: "ssids", placeholder: "all networks", value: (body.filter?.ssids || []).join(", "), size: 22, spellcheck: "false" });
+  const bss = body.bss || [];
+  const apLabel = (bi) => (bss[bi] ? `${bss[bi][1] || "(hidden)"} · ${bss[bi][0]} · ch ${chan(bss[bi][2])}` : "?");
+  const ap = h("select", { name: "ap", "aria-label": "access point" });
+  const legend = h("div.legend");
+  const cover = h("p");
+  const canvas = h("canvas.heat", { width: 1000, height: 600, "aria-label": `heatmap of ${v.name}` });
+  const ctx = canvas.getContext("2d");
+  let img = null;
+
+  const filt = () => {
+    const s = ssids.value.split(",").map((x) => x.trim()).filter(Boolean);
+    return { ssids: s, band: band.value, bss_index: Number(ap.value), min_dbm: hm.PRESETS[preset.value].min_dbm };
+  };
+  const fillAps = () => {
+    const best = new Map();
+    for (const c of body.cells) for (const [bi, d] of c.b || []) best.set(bi, Math.max(best.get(bi) ?? -999, d));
+    const f = filt();
+    const keep = ap.value;
+    ap.replaceChildren(
+      ...[...best.entries()]
+        .filter(([bi]) => bss[bi] && (!f.ssids.length || f.ssids.includes(bss[bi][1])))
+        .sort((a, b) => b[1] - a[1])
+        .map(([bi]) => h("option", { value: bi, selected: String(bi) === keep }, apLabel(bi))),
+    );
+  };
+  const swatch = (rgb, t) => h("span", h("i", { style: `background: rgb(${rgb.join(",")})` }), t);
+  const render = () => {
+    const [W, H] = body.size_m;
+    const box = canvas.parentElement?.clientWidth || 1000;
+    canvas.width = Math.min(1400, Math.max(400, box));
+    const scale = canvas.width / W;
+    canvas.height = Math.round(H * scale);
+    const view = { scale, ox: 0, oy: 0 };
+    ctx.fillStyle = "#0c140c";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (img) ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    ap.parentElement.hidden = layer.value !== "ap";
+    hm.draw(ctx, body, layer.value, filt(), view);
+    ctx.fillStyle = "rgba(0,0,0,.6)";
+    const cs = (body.cell_m || 1) * scale;
+    for (const c of body.cells) {
+      ctx.beginPath();
+      ctx.arc((c.x + 0.5 * (body.cell_m || 1)) * scale, (c.y + 0.5 * (body.cell_m || 1)) * scale, Math.max(1.5, Math.min(3, cs / 6)), 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    legend.replaceChildren(h("b", LAYER_NAMES[layer.value]));
+    if (layer.value === "roam") {
+      const seen = new Set();
+      for (const c of body.cells) {
+        const bi = c.l?.bi;
+        if (bi == null || seen.has(bi) || !bss[bi]) continue;
+        seen.add(bi);
+        legend.append(swatch(hm.apHue(bss[bi][6]), apLabel(bi)));
+      }
+    } else {
+      for (const [x, r, g, b] of hm.SCALES[layer.value].stops) legend.append(swatch([r, g, b], `${x} ${hm.SCALES[layer.value].unit}`));
+    }
+    const f = filt();
+    const c = hm.coverage(body, hm.PRESETS[preset.value], { ssids: f.ssids, band: f.band });
+    cover.textContent = c.ok_pct == null ? "" : `${preset.value}: ${c.ok_pct} % of ${c.area_m2} m² surveyed meets the requirement`;
+  };
+  for (const el of [layer, band, preset]) el.addEventListener("change", render);
+  ap.addEventListener("change", render);
+  ssids.addEventListener("change", () => { fillAps(); render(); });
+  fillAps();
+  if (v.floorplan_id && v.plan_w) {
+    const im = new Image();
+    im.onload = () => { img = im; render(); };
+    im.src = `/api/v1/admin/floorplans/${v.floorplan_id}/image`;
+  }
+  requestAnimationFrame(render);
+  const png = () =>
+    canvas.toBlob((b) => {
+      const a = h("a", { href: URL.createObjectURL(b), download: `${v.name.replace(/[^\w.-]+/g, "_")}-${layer.value}.png` });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }, "image/png");
+  return [
+    h("h1", icon("heatmap"), v.name),
+    h(
+      "p.dim",
+      `${v.mode} · ${v.plan || "no floor plan"} · ${body.size_m[0]} × ${body.size_m[1]} m · ${plural(body.samples ?? 0, "sample")}`,
+      body.walks ? ` · ${plural(body.walks, "walk")}` : "",
+      active ? ` · ${plural(body.roams ?? 0, "roam")}` : "",
+      ` · ${devName.get(v.device_id) || short(v.device_id)} · updated ${when(v.updated_at)}`,
+      v.ended_at ? "" : " · in progress",
+      body.coarse ? ` · coarse grid (${body.cell_m} m) to fit the size limit` : "",
+    ),
+    h(
+      "div.row.controls",
+      h("label", "Layer", layer),
+      h("label", { hidden: true }, "Access point", ap),
+      h("label", "Band", band),
+      h("label", "Networks", ssids),
+      h("label", "Requirement", preset),
+      h("button.btn.alt", { onclick: png }, icon("save"), "PNG"),
+      h("a.btn.alt", { href: "#/surveys" }, "← surveys"),
+    ),
+    cover,
+    h("div.heatwrap", canvas),
+    legend,
+  ];
+}
+
 // ---- router
 
 const NAV = [
@@ -610,6 +887,8 @@ const NAV = [
   ["enroll", "import", "Enroll"],
   ["profiles", "details", "Profiles"],
   ["policies", "policy", "Policies"],
+  ["surveys", "heatmap", "Surveys"],
+  ["floorplans", "plan", "Floor plans"],
   ["sites", "airmapper", "Sites"],
   ["settings", "settings", "Settings"],
 ];

@@ -32,3 +32,4 @@ CREATE TABLE surveys (
   received_at TEXT NOT NULL
 );
 CREATE INDEX ix_surveys_site ON surveys(site_id, updated_at);
+CREATE INDEX ix_surveys_updated ON surveys(updated_at);

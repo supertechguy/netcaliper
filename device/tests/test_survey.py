@@ -190,8 +190,8 @@ def test_aggregate_cells_and_size_cap() -> None:
     assert big["cell_m"] == 4.0 and max(len(c["b"]) for c in big["cells"]) <= 16
 
 
-async def test_store_walks_undo_and_sync(db: Database) -> None:
-    store = SurveyStore(db)
+async def test_store_walks_undo_and_sync(db: Database, tmp_path: Path) -> None:
+    store = SurveyStore(db, tmp_path / "plans")
     await store.add_plan(Plan("plan-1", "lab", None, 100, 50, 0.1))
     s = await store.create("Ground floor", "plan-1", "passive", {"ssids": ["Lab"], "preset": "voice"})
     await store.add_sample(s.id, 1.0, 1.0, {"scan": {"bss": []}})

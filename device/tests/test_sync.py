@@ -6,13 +6,17 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import hashlib
+import io
 import json
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl
 
 import pytest
+from PIL import Image
 
 from netcaliper.core.audit import AuditLog
 from netcaliper.core.db import Database
@@ -21,6 +25,7 @@ from netcaliper.core.outbox import Outbox
 from netcaliper.core.records import Finding, TestRun
 from netcaliper.core.repo import Repository
 from netcaliper.core.secrets import SecretStore
+from netcaliper.core.survey import SurveyStore
 from netcaliper.core.sync import CloudSync, SyncError
 from netcaliper.modules.autotest import load_profiles
 
@@ -38,6 +43,9 @@ class FakeCloud:
         self.policies: list[dict[str, Any]] | None = None
         self.version = 1
         self.requests: list[tuple[str, str, dict[str, str]]] = []
+        self.plans: dict[str, tuple[dict[str, str], bytes]] = {}  # uploaded by the device
+        self.floorplans: list[dict[str, Any]] | None = None  # dashboard plans in the config
+        self.plan_images: dict[str, bytes] = {}
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         line = (await reader.readline()).decode()
@@ -49,8 +57,9 @@ class FakeCloud:
         body = await reader.readexactly(int(headers.get("content-length", "0")))
         self.requests.append((method, path, headers))
         status, out, extra = self.route(method, path, headers, body)
-        data = json.dumps(out).encode() if out is not None else b""
-        head = f"HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n"
+        data = out if isinstance(out, bytes) else json.dumps(out).encode() if out is not None else b""
+        ctype = "image/jpeg" if isinstance(out, bytes) else "application/json"
+        head = f"HTTP/1.1 {status} X\r\ncontent-type: {ctype}\r\n"
         head += "".join(f"{k}: {v}\r\n" for k, v in extra.items())
         # chunked, like Cloudflare often answers
         writer.write(head.encode() + b"transfer-encoding: chunked\r\n\r\n")
@@ -98,9 +107,18 @@ class FakeCloud:
             return (
                 200,
                 {"version": self.version, "site": {"id": "s", "name": "HQ"}, "profiles": self.profiles}
-                | ({"policies": self.policies} if self.policies is not None else {}),
+                | ({"policies": self.policies} if self.policies is not None else {})
+                | ({"floorplans": self.floorplans} if self.floorplans is not None else {}),
                 {"etag": etag},
             )
+        if path.startswith("/api/v1/floorplans/"):
+            pid, _, query = path.removeprefix("/api/v1/floorplans/").partition("?")
+            if method == "PUT":
+                assert h["content-type"] == "image/jpeg"
+                self.plans[pid] = (dict(parse_qsl(query)), body)
+                return 200, {"ok": True}, {}
+            if pid in self.plan_images:
+                return 200, self.plan_images[pid], {}
         return 404, {"error": "not found"}, {}
 
 
@@ -119,6 +137,7 @@ async def env(tmp_path: Path) -> AsyncIterator[dict[str, Any]]:
         f"http://127.0.0.1:{port}",
         known_modules=lambda: {"wired.link", "net.dhcp", "wifi.scan"},
         policies_dir=tmp_path / "cloud-policies",
+        surveys=SurveyStore(db, tmp_path / "plans"),
     )
     try:
         yield {
@@ -295,3 +314,57 @@ async def test_unenroll_forgets_token(env: dict[str, Any]) -> None:
     assert "cloud" not in json.loads((env["tmp"] / "secrets.json").read_text())
     ok, _ = await AuditLog(env["db"]).verify()
     assert ok
+
+
+def _jpeg(w: int, h: int) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (w, h), (240, 240, 240)).save(out, "JPEG")
+    return out.getvalue()
+
+
+async def test_floor_plans_up_and_down(env: dict[str, Any]) -> None:
+    from netcaliper.core import floorplan as fp
+
+    sync: CloudSync = env["sync"]
+    cloud: FakeCloud = env["cloud"]
+    store: SurveyStore = sync.surveys  # type: ignore[assignment]
+    await sync.enroll("ABCDE-12345")
+    # a local plan is uploaded once a survey uses it, again when its calibration changes
+    big = io.BytesIO()
+    Image.new("RGB", (3000, 1500), (255, 255, 255)).save(big, "PNG")
+    plan = await store.save_plan("Ground", await fp.decode(big.getvalue()))
+    await store.save_plan("Unused", await fp.decode(big.getvalue()))
+    assert await sync.push_plans() == 0  # uncalibrated / no survey yet
+    await store.calibrate(plan.id, 0.02)
+    await store.create("Survey", plan.id, "passive", {})
+    assert await sync.push_plans() == 1 and await sync.push_plans() == 0
+    meta, jpeg = cloud.plans[plan.id]
+    assert meta == {"name": "Ground", "m_per_px": "0.02"} and fp.sniff(jpeg) == "jpeg"
+    assert len(jpeg) <= fp.CLOUD_MAX_BYTES and max(await fp.check_cloud_image(jpeg)) <= fp.CLOUD_MAX_PX
+    await store.calibrate(plan.id, 0.025)
+    assert await sync.push_plans() == 1 and cloud.plans[plan.id][0]["m_per_px"] == "0.025"
+    # dashboard plans arrive with the config; bad ones are skipped
+    good, evil = _jpeg(640, 400), b"\x89PNG\r\n\x1a\n" + b"x" * 50
+    gid, eid = "01a2b3c4-0000-7000-8000-000000000001", "01a2b3c4-0000-7000-8000-000000000002"
+    cloud.plan_images = {gid: good, eid: evil}
+    cloud.floorplans = [
+        {"id": gid, "name": "Annex", "sha256": hashlib.sha256(good).hexdigest(), "m_per_px": 0.05},
+        {"id": eid, "name": "Evil", "sha256": hashlib.sha256(evil).hexdigest(), "m_per_px": 0.05},
+        {"id": "../../etc", "name": "x", "sha256": "0" * 64},
+        {"id": plan.id, "name": "Clash", "sha256": "0" * 64},
+    ]
+    assert await sync.pull_config()
+    annex = await store.plan(gid)
+    assert annex is not None and annex.origin == "cloud" and (annex.w, annex.h) == (640, 400)
+    assert annex.size_m == (32.0, 20.0) and await store.plan(eid) is None
+    assert sync.floorplans == ["Annex"] and len(sync.floorplans_skipped) == 3
+    gets = [r for r in cloud.requests if r[1].startswith(f"/api/v1/floorplans/{gid}")]
+    # renamed in the dashboard → no new download; removed → deleted locally
+    cloud.floorplans[0]["name"], cloud.version = "Annex B", 2
+    assert await sync.pull_config()
+    assert (await store.plan(gid)).name == "Annex B"  # type: ignore[union-attr]
+    assert len([r for r in cloud.requests if r[1].startswith(f"/api/v1/floorplans/{gid}")]) == len(gets)
+    path = store.plan_path(annex)
+    cloud.floorplans, cloud.version = [], 3
+    assert await sync.pull_config()
+    assert await store.plan(gid) is None and path is not None and not path.exists()

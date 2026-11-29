@@ -47,6 +47,7 @@
 | 2026-11-29 | Raw survey samples stay on the device; the cloud gets a `survey` record (1 m grid of the strongest dBm per BSS, noise per band, active-mode link/ping, coverage summary; ≤ 512 KB, coarsened when bigger), re-sent at most every 10 min while it runs and at the end |
 | 2026-11-29 | Added `pillow` (MIT-CMU/HPND), only to decode/downscale AirMapper floor plans (PNG/JPEG/WebP; ≤ 20 MB, ≤ 40 MP, EXIF applied then stripped by re-encoding); PDF page 1 via `pdftoppm` (poppler-utils, subprocess, 20 s). The cloud copy is a JPEG ≤ 2048 px and ≤ 512 KB |
 | 2026-11-29 | USB floor-plan import through two new helper actions (`usb.list`, `usb.import`): removable `sd*` partitions only, vfat/exfat/ext4/ntfs3 mounted `ro,nosuid,nodev,noexec` in the helper's private mount namespace for the length of the call, paths re-walked with `openat(O_NOFOLLOW)`, ≤ 20 MB copied to `/run/netcaliper/import/` (0600, service user) |
+| 2026-11-29 | Floor plan images sync through their own endpoints (`PUT`/`GET /api/v1/floorplans/:id`, raw JPEG, not inside a sync record); the Worker checks magic bytes + frame header only. Dashboard uploads are resized to JPEG in the browser (canvas) because the Worker can't resize within 10 ms CPU. Needs one more Access bypass path: `api/v1/floorplans/*` |
 | 2026-11-29 | Active survey holds the test radio on the saved network for the whole survey (link + 5 gateway pings per sample, roams recorded) and scans only on the other radios; throughput waits for iperf3 (Phase 9) |
 
 ## Phases
@@ -60,7 +61,7 @@
 | 4 | Cloud sync v1 | Worker + D1 + migrations + Actions deploy, enroll, sync, config pull, Access JWT check, usage meter + back-off, retention cron, basic dashboard | done (deployed 2026-11-28 to netcaliper.supertechguy.net behind Access; uConsole enrolled and syncing; findings show the SSID/BSSID they refer to) |
 | 5 | Discovery | ARP/ICMP/mDNS/SSDP/NetBIOS/LLDP, SNMP v1/2c/3, OUI DB, classification, topology, problem detection | done (uConsole on a real /24: ~62 hosts named, vendored and placed on switch ports, LLDP to the gateway, SNMP v2c poll of the core switch under an engagement, inferred FDB link in the topology, synced to the cloud; netns test as root for mDNS/SSDP/NBNS/SNMP v2c+v3 and agent scope refusals. SNMP v3 against a real agent and the problem rules verified on mock/netns only) |
 | 6 | Security | engagements + audit UI, scope guard, nmap + NSE + CVE enrichment, policy engine, rogue detection, wireless posture, segmentation, inventory export | done (verified on the uConsole on a real LAN 2026-11-28 — quick/standard scans, NVD + KEV, posture, baseline + rogue check, engagement module limits; dashboard policy → device pull verified 2026-11-29) |
-| 7 | AirMapper | floor plans, walk-and-click survey (passive/active), heatmaps, survey sync + dashboard viewer | in progress (survey session, mock office world, heatmap maths + shared vector, cloud survey sync, floor plan decode + USB import, device AirMapper screens) |
+| 7 | AirMapper | floor plans, walk-and-click survey (passive/active), heatmaps, survey sync + dashboard viewer | in progress — code complete and verified on mock + local Worker (survey session, mock office world, heatmap maths + shared vector, survey + floor plan sync both ways, USB import, device screens, dashboard floor plans + survey viewer); uConsole verification pending |
 | 8 | RF & BLE | BLE discovery/locate, nRF24 2.4 GHz sweep + MouseJack detection, rtl_433 inventory, rtl_power sweeps | planned |
 | 9 | Perf, capture, reports | iperf3 + reflector/peer mode, path analysis, packet capture, HTML/PDF reports (device + cloud share links) | planned |
 | 10 | Future hardware hooks | probe + PoE driver interfaces finalized, USB CDC JSON-lines protocol spec, firmware-side reference in `hardware/` | planned |
@@ -149,6 +150,7 @@
 | HTML + PDF per-run and per-site reports | E/C | `reports` | — | 9 | planned |
 | Cloud: enroll, sync, config pull, dashboard | E/C (Link-Live) | `cloud/` | — | 4 | done (deployed 2026-11-28; uConsole enrolled) |
 | Cloud: policy + baseline editor (pushed via config pull), per-list CSV export | E/C | `cloud/` | — | 6 | done (deployed 2026-11-29; dashboard edit pulled by the device) |
+| Cloud: floor plans (upload → devices) and survey heatmap viewer | E/C | `cloud/` | — | 7 | in progress (verified against a local Worker: device plan + survey up, dashboard plan down; not deployed) |
 | Cloud: survey viewer, findings, audit, editors, share links | E/C | `cloud/` | — | 4–9 | planned |
 
 ## Known hardware limits (summary — details in HARDWARE.md)

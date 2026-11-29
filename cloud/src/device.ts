@@ -78,10 +78,15 @@ export async function handleConfig(req: Request, env: Env, dev: Device): Promise
   const version = await setting(env.DB, "config_version", "1");
   const etag = `"v${version}"`;
   if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: { etag } });
-  const [site, profiles, policies] = await env.DB.batch([
+  const [site, profiles, policies, plans] = await env.DB.batch([
     env.DB.prepare("SELECT id, name FROM sites WHERE id = ?").bind(dev.site_id ?? ""),
     env.DB.prepare("SELECT body FROM profiles ORDER BY id LIMIT 200"),
     env.DB.prepare("SELECT body FROM policies ORDER BY id LIMIT 100"),
+    // dashboard floor plans for this device's site (or for every site); images: GET /floorplans/:id
+    env.DB.prepare(
+      "SELECT id, name, w, h, m_per_px, sha256, updated_at FROM floorplans WHERE device_id IS NULL" +
+        " AND (site_id IS NULL OR site_id = ?) ORDER BY updated_at DESC LIMIT 50",
+    ).bind(dev.site_id ?? ""),
   ]);
   return Response.json(
     {
@@ -90,6 +95,7 @@ export async function handleConfig(req: Request, env: Env, dev: Device): Promise
       site: (site!.results[0] as { id: string; name: string } | undefined) ?? null,
       profiles: (profiles!.results as { body: string }[]).map((p) => JSON.parse(p.body)),
       policies: (policies!.results as { body: string }[]).map((p) => JSON.parse(p.body)),
+      floorplans: plans!.results,
     },
     { headers: { etag } },
   );

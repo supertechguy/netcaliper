@@ -41,7 +41,7 @@ export default {
     const host = new URL(req.url).hostname;
     if (host !== "localhost" && host !== "127.0.0.1") return new Response("dev worker: localhost only", { status: 403 });
     const r = new Request(req);
-    if (!new URL(req.url).pathname.match(/^\/api\/v1\/(enroll|sync|config|health)$/)) {
+    if (!new URL(req.url).pathname.match(/^\/api\/v1\/(enroll|sync|config|health|floorplans\/[^/]+)$/)) {
       r.headers.set("cf-access-jwt-assertion", await devJwt());
     }
     return worker.fetch(r, { ...env, ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD }, ctx);
